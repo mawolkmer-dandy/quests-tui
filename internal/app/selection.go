@@ -214,8 +214,13 @@ func (m *Model) renderEditableStyled(ti *textinput.Model, base lipgloss.Style) s
 // matching how the same row renders when it's NOT the cursor.
 func (m *Model) cursorTitleStyle(row ui.Row) lipgloss.Style {
 	if row.Kind == ui.RowQuest {
-		if q := m.findQuest(row.QuestID); q != nil && q.Status == model.StatusDone {
-			return ui.StyleDone
+		if q := m.findQuest(row.QuestID); q != nil {
+			switch q.Status {
+			case model.StatusCanceled:
+				return ui.StyleCanceled
+			case model.StatusDone:
+				return ui.StyleDone
+			}
 		}
 	}
 	return ui.StyleTitle
@@ -480,9 +485,9 @@ func (m *Model) renderBodyLineWrapped(i int, l model.BodyLine, editing bool, wid
 		effWidth = 8
 	}
 
-	lead := "  "
+	lead := "   "
 	if kind == model.BodyObjective {
-		lead = ui.ObjectiveCheckbox(l.Done) + " "
+		lead = ui.ObjectiveCheckbox(l.Done) + "  "
 	}
 	// Inline links (tracked codes + shortened URLs) render blue + bold — in both
 	// the static and the editing paths, so a link keeps its style while the caret
@@ -493,7 +498,7 @@ func (m *Model) renderBodyLineWrapped(i int, l model.BodyLine, editing bool, wid
 		m.focusRowLine = append(m.focusRowLine, i)
 		m.focusRowOffset = append(m.focusRowOffset, rawOffset)
 	}
-	// head is [cursor mark 2][indent][lead 2] on the first row, and a plain
+	// head is [cursor mark 2][indent][lead 3] on the first row, and a plain
 	// run of spaces of the same width on continuation rows. The "›" marks
 	// the caret's visual row so it follows wrapped-line navigation; the
 	// checkbox stays on the line's first row.
@@ -505,7 +510,7 @@ func (m *Model) renderBodyLineWrapped(i int, l model.BodyLine, editing bool, wid
 		if rowIdx == 0 {
 			return mark + indent + lead
 		}
-		return strings.Repeat(" ", 4+2*l.Indent)
+		return strings.Repeat(" ", 5+2*l.Indent)
 	}
 
 	if editing {
@@ -515,9 +520,9 @@ func (m *Model) renderBodyLineWrapped(i int, l model.BodyLine, editing bool, wid
 		// the line keeps its heading/done look while being edited (and a "- "
 		// typed onto a plain line grows its checkbox immediately).
 		liveKind, _ := model.ClassifyBodyLine(string(raw))
-		lead = "  "
+		lead = "   "
 		if liveKind == model.BodyObjective {
-			lead = ui.ObjectiveCheckbox(l.Done) + " "
+			lead = ui.ObjectiveCheckbox(l.Done) + "  "
 		}
 		base := lipgloss.NewStyle()
 		switch {
@@ -594,7 +599,7 @@ func (m *Model) renderBodyLineWrapped(i int, l model.BodyLine, editing bool, wid
 	// click in the expanded view opens the URL. linkURL[j] is the URL for rune
 	// j, or "" when it isn't part of a tracked code.
 	linkURL := m.bodyCodeLinkURLs(dr)
-	headW := 4 + 2*l.Indent
+	headW := 5 + 2*l.Indent
 
 	segs := wrapSegments(dr, effWidth)
 	for si, seg := range segs {

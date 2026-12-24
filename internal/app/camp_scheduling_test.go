@@ -34,10 +34,10 @@ func TestCampSurfacesCalledQuests(t *testing.T) {
 			Quests: []model.Quest{
 				{ID: "active", Title: "Taken up", ProjectID: "p1", Status: model.StatusActive},
 				{ID: "idle", Title: "Backlog", ProjectID: "p1", Status: model.StatusOpen},
-				{ID: "called", Title: "Review PR", BannerID: errandsBanner, Muster: &today},
-				{ID: "overdue", Title: "Sign form", BannerID: errandsBanner, Muster: &yesterday},
-				{ID: "future", Title: "Later errand", BannerID: errandsBanner, Muster: &tomorrow},
-				{ID: "donecalled", Title: "Done today", BannerID: errandsBanner, Muster: &today, Status: model.StatusDone},
+				{ID: "called", Title: "Review PR", AreaID: errandsArea, Muster: &today},
+				{ID: "overdue", Title: "Sign form", AreaID: errandsArea, Muster: &yesterday},
+				{ID: "future", Title: "Later errand", AreaID: errandsArea, Muster: &tomorrow},
+				{ID: "donecalled", Title: "Done today", AreaID: errandsArea, Muster: &today, Status: model.StatusDone},
 			},
 		},
 		path: filepath.Join(t.TempDir(), "data.json"),
@@ -67,7 +67,7 @@ func TestToggleDoneRecyclesRite(t *testing.T) {
 			Quests: []model.Quest{{
 				ID:         "r1",
 				Title:      "Check emails",
-				BannerID:   errandsBanner,
+				AreaID:     errandsArea,
 				Status:     model.StatusActive,
 				Muster:     &today,
 				Recurrence: &model.Recurrence{Every: model.RecurDaily, Interval: 1},
@@ -103,7 +103,7 @@ func TestToggleDoneFinishesOneOff(t *testing.T) {
 	today := model.DateOnly(time.Now())
 	m := &Model{
 		store: &store.Store{
-			Quests: []model.Quest{{ID: "e1", Title: "Read doc", BannerID: errandsBanner, Status: model.StatusActive, Muster: &today}},
+			Quests: []model.Quest{{ID: "e1", Title: "Read doc", AreaID: errandsArea, Status: model.StatusActive, Muster: &today}},
 		},
 		path: filepath.Join(t.TempDir(), "data.json"),
 	}

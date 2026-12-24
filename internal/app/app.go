@@ -24,7 +24,18 @@ import (
 
 // viewVPad is the blank-row breathing room kept at the top and bottom of the
 // main outline and the focus views (clamped down on very short terminals).
-const viewVPad = 8
+// viewHPad is the matching left/right gutter — a few columns, so the content
+// runs nearly edge to edge like a full-screen TUI rather than a narrow centered
+// column.
+const (
+	viewVPad = 2
+	viewHPad = 2
+)
+
+// tavernHPad is the Tavern's left/right gutter — more generous than Camp's, so
+// the full-width, full-height Tavern panel keeps comfortable padding around its
+// two columns rather than running to the very edges.
+const tavernHPad = 6
 
 // mouseLeakChars are the only characters an SGR mouse report ("ESC[<b;x;yM",
 // or fragments of one) is built from. Some terminals mis-deliver these as
@@ -84,11 +95,11 @@ type cursorTarget struct {
 	trackEvent string
 	prCode     string
 	prRepo     string
-	bannerID   string
+	areaID     string
 }
 
 func targetFromRow(row ui.Row) cursorTarget {
-	return cursorTarget{kind: row.Kind, projectID: row.ProjectID, questID: row.QuestID, section: row.Section, label: row.Label, runeKey: row.RuneKey, bodyLineID: row.BodyLineID, lookoutURL: row.LookoutURL, trackEvent: row.TrackEvent, prCode: row.Code, prRepo: row.Repo, bannerID: row.BannerID}
+	return cursorTarget{kind: row.Kind, projectID: row.ProjectID, questID: row.QuestID, section: row.Section, label: row.Label, runeKey: row.RuneKey, bodyLineID: row.BodyLineID, lookoutURL: row.LookoutURL, trackEvent: row.TrackEvent, prCode: row.Code, prRepo: row.Repo, areaID: row.AreaID}
 }
 
 func (t cursorTarget) matches(row ui.Row) bool {
@@ -103,13 +114,13 @@ func (t cursorTarget) matches(row ui.Row) bool {
 	case ui.RowSection:
 		return t.section == row.Section
 	case ui.RowNewProject:
-		return t.bannerID == row.BannerID // one per banner (+ the global one)
-	case ui.RowNewBanner:
+		return t.areaID == row.AreaID // one per area (+ the global one)
+	case ui.RowNewArea:
 		return true
-	case ui.RowBanner:
-		return t.bannerID == row.BannerID
+	case ui.RowArea:
+		return t.areaID == row.AreaID
 	case ui.RowNewQuest:
-		return t.projectID == row.ProjectID && t.bannerID == row.BannerID // banner-loose "+ New Quest" is distinct
+		return t.projectID == row.ProjectID && t.areaID == row.AreaID // area-loose "+ New Quest" is distinct
 	case ui.RowLabel:
 		return t.label == row.Label
 	case ui.RowRune:
@@ -182,22 +193,22 @@ type Model struct {
 	ventureStart   time.Time
 	ventureTickGen int
 
-	// Tavern hall (2c-visual): the borderless left directory + floating content
-	// pane, navigated master-detail. hallFocus is true while the cursor walks the
-	// hall (left) — false once it has dived into the pane (right). hallCursor is
-	// the selected hall entry (a room / banner / campaign), which drives what the
-	// pane shows (see paneRows). hallScroll is the hall column's own vertical
-	// scroll; the pane reuses scrollOffset. hallSpans + the column geometry are
+	// Tavern directory (2c-visual): the borderless left directory + floating content
+	// pane, navigated master-detail. directoryFocus is true while the cursor walks the
+	// directory (left) — false once it has dived into the pane (right). directoryCursor is
+	// the selected directory entry (a room / area / campaign), which drives what the
+	// pane shows (see paneRows). directoryScroll is the directory column's own vertical
+	// scroll; the pane reuses scrollOffset. directorySpans + the column geometry are
 	// recorded each render for click routing between the two columns.
-	hallFocus     bool
-	hallCursor    cursorTarget
-	hallScroll    int
-	hallScrollMax int // largest useful hallScroll, cached each render so the wheel can clamp
-	hallSpans     []hallSpan
-	hallColX      int
-	hallColW      int
-	paneColX      int
-	paneColW      int
+	directoryFocus     bool
+	directoryCursor    cursorTarget
+	directoryScroll    int
+	directoryScrollMax int // largest useful directoryScroll, cached each render so the wheel can clamp
+	directorySpans     []directorySpan
+	directoryColX      int
+	directoryColW      int
+	paneColX           int
+	paneColW           int
 	// paneLineRow maps each pane screen line (post soft-wrap) to its paneRows
 	// index, -1 for a spacer/blank — so a click resolves to the right row even
 	// when a campaign note wrapped onto several lines. Rebuilt each render.
@@ -331,6 +342,8 @@ type Model struct {
 	// at the bottom) rather than over-incrementing.
 	focusScrollMax int
 	focusBackWidth int
+	focusHomeX     int
+	focusHomeWidth int
 	focusHelpX     int
 	focusHelpWidth int
 
@@ -393,12 +406,12 @@ type Model struct {
 	scheduleItemYs                 []int
 	scheduleItemX0, scheduleItemX1 int
 
-	// Confirm-delete dialog click mapping: the screen row of its two buttons and
-	// each button's X extent, recomputed each renderModal so a click resolves to
-	// Cancel or the delete button. confirmBtnRow is -1 when no dialog is showing.
-	confirmBtnRow                    int
-	confirmCancelX0, confirmCancelX1 int
-	confirmDeleteX0, confirmDeleteX1 int
+	// Confirm-delete dialog click mapping: the screen row of its buttons and each
+	// button's [x0,x1) X extent (same order as Modal.confirmBtns), recomputed each
+	// renderModal so a click resolves to the button under it. confirmBtnRow is -1
+	// when no dialog is showing.
+	confirmBtnRow int
+	confirmBtnX   [][2]int
 
 	// hover is whatever row the mouse is currently resting over, or the
 	// cursor's own row (nil if neither applies) — used to show an action
@@ -507,6 +520,10 @@ type Model struct {
 	runeStatus          map[string]RuneStatus
 	syncing             bool
 	lastSyncAt          time.Time
+	// prBackoffUntil pauses PR fetches after a GitHub rate limit (see
+	// duePRTargets); lastStackCheck throttles autoStackExpandCmd per quest.
+	prBackoffUntil time.Time
+	lastStackCheck map[string]time.Time
 
 	// codeSpans maps a visible row index to the clickable extents of the
 	// integration codes rendered on its meta sub-line, parallel to hintSpans
@@ -543,6 +560,8 @@ type Model struct {
 	// (and immediately when the picker opens). A quest shows the state of its
 	// pinned agents (see agents.go).
 	agents []HerdrAgent
+	// hcPending masks quest-label writes still in flight (agents_hc.go).
+	hcPending map[string]hcPendingLabel
 
 	// Working-agent spinner: spinnerFrame advances while any pinned agent is
 	// working, animating its status glyph. The ticker only runs while there's
@@ -636,7 +655,7 @@ type Options struct {
 }
 
 func New(s *store.Store, path string, darkBg bool, opts Options) *Model {
-	// The app opens into the Tavern (the full hall + pane), so seed a Tavern
+	// The app opens into the Tavern (the full directory + pane), so seed a Tavern
 	// greeting unless the config pins one.
 	subtitle := opts.Greeting
 	if subtitle == "" {
@@ -654,7 +673,7 @@ func New(s *store.Store, path string, darkBg bool, opts Options) *Model {
 	m := &Model{
 		store:             s,
 		path:              path,
-		wilds:             false, // launch into the Tavern (the full hall + pane), not Camp
+		wilds:             false, // launch into the Tavern (the full directory + pane), not Camp
 		darkBg:            darkBg,
 		cfgPath:           opts.CfgPath,
 		railWidthRatio:    railWidthRatio,
@@ -762,7 +781,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.save()
 				m.invalidateRender()
 			}
-			return m, waitForQuickAdd(m.watcher)
+			return m, tea.Batch(m.drainRemote(), waitForQuickAdd(m.watcher))
 		}
 		return m, nil
 
@@ -793,7 +812,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(m.maybeStartSpinner(), m.autoFindCmd(), m.autoStackExpandCmd())
 
 	case agentsMsg:
-		m.agents = msg.agents
+		m.agents = m.mergeAgents(msg)
 		if m.healAgentPins() {
 			m.save()
 		}
@@ -891,6 +910,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.modal != nil {
 			if isFocusModal(m.modal.Kind) && key.Matches(msg, Keys.Help) {
 				m.pushModal(detailHelpModal())
+				return m, nil
+			}
+			if isFocusModal(m.modal.Kind) && key.Matches(msg, Keys.SetOut) {
+				m.returnToView()
 				return m, nil
 			}
 			return m, m.updateModal(msg)
@@ -998,10 +1021,10 @@ func (m *Model) findProject(id string) *model.Project {
 	return nil
 }
 
-func (m *Model) findBanner(id string) *model.Banner {
-	for i := range m.store.Banners {
-		if m.store.Banners[i].ID == id {
-			return &m.store.Banners[i]
+func (m *Model) findArea(id string) *model.Area {
+	for i := range m.store.Areas {
+		if m.store.Areas[i].ID == id {
+			return &m.store.Areas[i]
 		}
 	}
 	return nil
@@ -1054,8 +1077,8 @@ func (m *Model) onClockTick() tea.Cmd {
 	// The synced-ago label rides on the resync affordance, which shows in the
 	// Trails room and in a quest's detail Trails header — bump the render in
 	// either so it counts up on its own.
-	room := m.hallCursor.section
-	inResyncRoom := m.modal == nil && m.inTavern() && m.hallCursor.kind == ui.RowSection &&
+	room := m.directoryCursor.section
+	inResyncRoom := m.modal == nil && m.inTavern() && m.directoryCursor.kind == ui.RowSection &&
 		(room == "trails" || room == "runes" || room == "lookouts")
 	detailOpen := m.modal != nil && m.modal.Kind == ModalQuestDetail
 	if inResyncRoom || detailOpen {
@@ -1130,8 +1153,8 @@ func (m *Model) closeModal() {
 	// search box) must not leak into whatever's focused next — its anchor
 	// is just a rune index, meaningless (and potentially out of bounds) for
 	// a different, unrelated textinput.
-	m.titleEditor = nil   // don't carry an open rename into the next view
-	m.lookoutEditor = nil // nor an open lookout rename
+	m.commitTitleEdit()
+	m.lookoutEditor = nil
 	m.clearSelection()
 	m.clearFocusLink()
 	m.focusScroll = 0 // re-entering a view below re-scrolls to its caret
@@ -1139,12 +1162,49 @@ func (m *Model) closeModal() {
 		m.modal = m.modalStack[n-1]
 		m.modalStack = m.modalStack[:n-1]
 		m.reseedBodyForModal()
+		m.reseedRowEditor()
 		return
 	}
 	m.modal = nil
 	// Back to the pane/outline: no modal owns the body editor. The Tavern pane
 	// re-seeds ownerCampaign itself when the caret re-enters a campaign's notes.
 	m.seedBody(ownerNone, "")
+	m.reseedRowEditor()
+}
+
+// reseedRowEditor reloads the cursor row's live editor from the store. The
+// row editor is seeded once when the cursor lands, so a rename made elsewhere
+// (a detail page) would otherwise be overwritten by its stale text on the
+// next commitEdit.
+func (m *Model) reseedRowEditor() {
+	if m.store == nil || m.editor == nil {
+		return
+	}
+	var text string
+	switch c := m.cursor; c.kind {
+	case ui.RowQuest:
+		q := m.findQuest(c.questID)
+		if q == nil {
+			return
+		}
+		text = q.Title
+	case ui.RowProject:
+		p := m.findProject(c.projectID)
+		if p == nil {
+			return
+		}
+		text = p.Name
+	case ui.RowArea:
+		a := m.findArea(c.areaID)
+		if a == nil {
+			return
+		}
+		text = a.Name
+	default:
+		return
+	}
+	m.editor.SetValue(text)
+	m.editor.CursorEnd()
 }
 
 // reseedBodyForModal repoints the shared body editor at whatever detail modal
@@ -1202,8 +1262,8 @@ func (m *Model) wildsRows() []ui.Row {
 		q := byID[id]
 		// Camp is today's agenda: the quests you've taken up (active) plus any
 		// "called" ones — a muster due today or overdue — which show even while
-		// still inactive, until you take them up. Done quests never show.
-		if q.Status == model.StatusDone {
+		// still inactive, until you take them up. Closed quests never show.
+		if q.Closed() {
 			continue
 		}
 		if q.Status != model.StatusActive && !q.Called(now) {
@@ -1220,19 +1280,35 @@ func (m *Model) wildsRows() []ui.Row {
 }
 
 // wildsObjectiveRows lists a quest's pending (not-done) objectives as
-// indented child rows for the Wilds agenda. A done quest contributes none —
-// its remaining objectives are moot once the whole quest is finished.
+// indented child rows for the Wilds agenda, each preceded by its body heading
+// when that heading still owns a pending objective. A heading is emitted once,
+// lazily, right before its first pending objective — so a heading whose
+// objectives are all done (or that has none) never shows, and objectives before
+// any heading show bare. A done quest contributes none — its remaining
+// objectives are moot once the whole quest is finished.
 func wildsObjectiveRows(q model.Quest) []ui.Row {
-	if q.Status == model.StatusDone {
+	if q.Closed() {
 		return nil
 	}
 	var rows []ui.Row
+	pendingHeadingID := "" // last heading seen, not yet emitted
+	headingShown := false
 	for _, l := range q.Body {
 		kind, _ := model.ClassifyBodyLine(l.Text)
-		if kind != model.BodyObjective || l.Done {
-			continue
+		switch kind {
+		case model.BodyHeading:
+			pendingHeadingID = l.ID
+			headingShown = false
+		case model.BodyObjective:
+			if l.Done {
+				continue
+			}
+			if pendingHeadingID != "" && !headingShown {
+				rows = append(rows, ui.Row{Kind: ui.RowWildsHeading, ProjectID: q.ProjectID, QuestID: q.ID, BodyLineID: pendingHeadingID})
+				headingShown = true
+			}
+			rows = append(rows, ui.Row{Kind: ui.RowWildsObjective, ProjectID: q.ProjectID, QuestID: q.ID, BodyLineID: l.ID})
 		}
-		rows = append(rows, ui.Row{Kind: ui.RowWildsObjective, ProjectID: q.ProjectID, QuestID: q.ID, BodyLineID: l.ID})
 	}
 	return rows
 }
@@ -1249,7 +1325,7 @@ func (m *Model) wildsEligible() map[string]model.Quest {
 			out[q.ID] = q
 		}
 	}
-	// Loose quests under a banner (no campaign) are live work too — an active
+	// Loose quests under an area (no campaign) are live work too — an active
 	// one should reach Camp / the Wilds like any other. Any "called" quest (a
 	// muster due today/overdue) is also eligible wherever it lives — including
 	// the Questboard — so a scheduled errand surfaces on its day.
@@ -1258,7 +1334,7 @@ func (m *Model) wildsEligible() map[string]model.Quest {
 		if q.Vaulted {
 			continue
 		}
-		if (q.ProjectID == "" && q.BannerID != "") || q.Called(now) {
+		if (q.ProjectID == "" && q.AreaID != "") || q.Called(now) {
 			out[q.ID] = q
 		}
 	}
@@ -1375,9 +1451,11 @@ func (m *Model) setWilds(on bool) tea.Cmd {
 	return tea.Batch(cmd, m.playSound(snd))
 }
 
-// contentWidth is the centered column the outline/header/footer live in.
+// contentWidth is the centered column the outline/header/footer live in — a
+// bounded width (so Camp's single-column list reads as a centered band, not a
+// sprawl) with at least a small left/right gutter (viewHPad) on narrow windows.
 func (m *Model) contentWidth() int {
-	cw := m.width - 4
+	cw := m.width - 2*viewHPad
 	if cw > 80 {
 		cw = 80
 	}
@@ -1411,8 +1489,8 @@ func (m *Model) visibleRows() []ui.Row {
 	if m.wilds {
 		return m.wildsRows()
 	}
-	// The Tavern is the hall + pane: the pane shows the current hall selection.
-	m.ensureHallCursor()
+	// The Tavern is the directory + pane: the pane shows the current directory selection.
+	m.ensureDirectoryCursor()
 	return m.paneRows()
 }
 
@@ -1440,8 +1518,8 @@ func (m *Model) setCursor(row ui.Row) {
 		ti.CursorEnd()
 		_ = ti.Focus()
 		m.editor = &ti
-	case ui.RowBanner:
-		b := m.findBanner(row.BannerID)
+	case ui.RowArea:
+		b := m.findArea(row.AreaID)
 		if b == nil {
 			m.editor = nil
 			return
@@ -1513,8 +1591,8 @@ func (m *Model) commitEdit() {
 		if p := m.findProject(m.cursor.projectID); p != nil {
 			p.Name = value
 		}
-	case ui.RowBanner:
-		if b := m.findBanner(m.cursor.bannerID); b != nil {
+	case ui.RowArea:
+		if b := m.findArea(m.cursor.areaID); b != nil {
 			b.Name = value
 		}
 	case ui.RowQuest:
@@ -1545,7 +1623,7 @@ func (m *Model) commitEdit() {
 // data is never silently removed. Returns true when it deleted the cursor's row
 // (removeCurrentRow having already relocated the cursor to a safe neighbor).
 func (m *Model) discardEmptyPaneDraft() bool {
-	if !m.inTavern() || m.hallFocus {
+	if !m.inTavern() || m.directoryFocus {
 		return false
 	}
 	switch m.cursor.kind {
@@ -1717,7 +1795,7 @@ func (m *Model) renderContent() string {
 		return m.renderTransitionView()
 	}
 
-	// The Tavern is the borderless hall + content pane (master-detail), static
+	// The Tavern is the borderless directory + content pane (master-detail), static
 	// at rest.
 	if m.inTavern() {
 		return m.renderTavernView()
@@ -1808,13 +1886,10 @@ func (m *Model) renderContent() string {
 	}
 
 	blockHeight := logoHeight + shown + len(emptyHelp)
-	topPad := vpad + (innerHeight-blockHeight)/2
-	if m.inTavern() {
-		// Pin the header (mode toggle + door-strip) to a fixed top instead of
-		// centering the block — so switching rooms, whose contents differ in
-		// height, never shifts the header up or down. Only the body changes.
-		topPad = vpad
-	}
+	// Pin the block to a fixed top gutter rather than centering it, so Camp
+	// starts near the top edge (a few rows of air) instead of floating in the
+	// middle when the list is short.
+	topPad := vpad
 	if topPad < 0 {
 		topPad = 0
 	}
@@ -1961,7 +2036,7 @@ func (m *Model) rowTitleView(row ui.Row, isCursor bool) string {
 	return ""
 }
 
-// withConnectionIcons appends a quest's inline status emblems (NPC/Jira/PR/
+// withConnectionIcons appends a quest's inline status emblems (party member/Jira/PR/
 // Rune/Track/Lookout) after its rendered line — shown on every list a quest
 // appears in (outline, Tavern, campaign/section pages), focused or not.
 func (m *Model) withConnectionIcons(rendered string, row ui.Row) string {
@@ -1994,7 +2069,10 @@ func (m *Model) questTitleView(row ui.Row, isCursor bool) string {
 		return ""
 	}
 	plainStyle := ui.StyleName
-	if q.Status == model.StatusDone {
+	switch q.Status {
+	case model.StatusCanceled:
+		plainStyle = ui.StyleCanceled
+	case model.StatusDone:
 		plainStyle = ui.StyleDone
 	}
 	var editor *textinput.Model
@@ -2166,37 +2244,37 @@ func (m *Model) statusHint() string {
 	return ""
 }
 
-// tavernHint is the footer's contextual shortcut list for the selected hall or
+// tavernHint is the footer's contextual shortcut list for the selected directory or
 // pane line.
 func (m *Model) tavernHint() []hintPart {
-	if m.hallFocus {
-		switch m.hallCursor.kind {
-		case ui.RowBanner, ui.RowProject:
+	if m.directoryFocus {
+		switch m.directoryCursor.kind {
+		case ui.RowArea, ui.RowProject:
 			// Errands hold quests, not campaigns — Enter there adds a quest.
 			addVerb := "new campaign"
-			if m.hallCursor.kind == ui.RowBanner && m.hallCursor.bannerID == errandsBanner {
+			if m.directoryCursor.kind == ui.RowArea && m.directoryCursor.areaID == errandsArea {
 				addVerb = "new quest"
 			}
-			return []hintPart{{"enter", addVerb}, {"tab", "open"}, {"ctrl+n", "new banner"}}
+			return []hintPart{{"enter", addVerb}, {"tab", "open"}, {"ctrl+n", "new area"}}
 		case ui.RowSection:
-			return []hintPart{{"tab", "open"}, {"ctrl+n", "new banner"}}
+			return []hintPart{{"tab", "open"}, {"ctrl+n", "new area"}}
 		}
-		return []hintPart{{"ctrl+n", "new banner"}}
+		return []hintPart{{"ctrl+n", "new area"}}
 	}
 	switch m.cursor.kind {
 	case ui.RowQuest:
 		return []hintPart{{"enter", "add"}, {"tab", "open"}, {"ctrl+e", "schedule"}, {"esc", "back"}}
 	case ui.RowProject:
 		// On a campaign's own pane header, Ctrl+L links the next saga chapter.
-		if m.hallCursor.kind == ui.RowProject && m.cursor.projectID == m.hallCursor.projectID {
+		if m.directoryCursor.kind == ui.RowProject && m.cursor.projectID == m.directoryCursor.projectID {
 			return []hintPart{{"enter", "add"}, {"tab", "open"}, {"ctrl+l", "link chapter"}, {"esc", "back"}}
 		}
 		return []hintPart{{"enter", "add"}, {"tab", "open"}, {"esc", "back"}}
 	case ui.RowSagaLink:
 		return []hintPart{{"enter", "open chapter"}, {"esc", "back"}}
-	case ui.RowBanner:
+	case ui.RowArea:
 		// Errands add quests; every other area adds campaigns.
-		if m.cursor.bannerID == errandsBanner {
+		if m.cursor.areaID == errandsArea {
 			return []hintPart{{"enter", "add quest"}, {"esc", "back"}}
 		}
 		return []hintPart{{"enter", "add campaign"}, {"esc", "back"}}

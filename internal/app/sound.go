@@ -17,7 +17,8 @@ import (
 // has a bundled default (embedded below) that a user can override by pointing
 // the matching [sound] config path at their own file. Fire-and-forget via
 // `afplay` (macOS) — audio never blocks the UI, and it's a no-op elsewhere,
-// when disabled, or when a file is missing.
+// when disabled, when a file is missing, or with QUESTS_SILENT set (Caravan runs
+// the app out of sight and makes its own sounds).
 
 //go:embed sounds/*.mp3
 var soundFS embed.FS
@@ -31,7 +32,7 @@ const (
 	sndEnterTavern
 	sndEnterWilds
 	sndAddConnection
-	sndOpenNPC
+	sndOpenParty
 )
 
 // soundFile is the bundled clip for each event (under sounds/, embedded).
@@ -42,7 +43,7 @@ var soundFile = map[soundEvent]string{
 	sndEnterTavern:   "enter_tavern.mp3",
 	sndEnterWilds:    "enter_wilds.mp3",
 	sndAddConnection: "add_connection_to_quest.mp3",
-	sndOpenNPC:       "open_npc_selection.mp3",
+	sndOpenParty:     "open_npc_selection.mp3",
 }
 
 // override returns the user's configured path for an event ("" = use bundled).
@@ -60,7 +61,7 @@ func (m *Model) soundOverride(e soundEvent) string {
 		return m.soundCfg.EnterWilds
 	case sndAddConnection:
 		return m.soundCfg.AddConnection
-	case sndOpenNPC:
+	case sndOpenParty:
 		return m.soundCfg.OpenNPC
 	}
 	return ""
@@ -70,7 +71,7 @@ func (m *Model) soundOverride(e soundEvent) string {
 // bundled default. Returns nil (no-op) when sound is off, unsupported, or the
 // resolved file is missing.
 func (m *Model) playSound(e soundEvent) tea.Cmd {
-	if !m.soundCfg.Enabled || runtime.GOOS != "darwin" {
+	if !m.soundCfg.Enabled || runtime.GOOS != "darwin" || os.Getenv("QUESTS_SILENT") != "" {
 		return nil
 	}
 	path := m.soundOverride(e)

@@ -27,15 +27,18 @@ import (
 // actual quests. Every glyph here is a single narrow-width character,
 // chosen so they render at one consistent column width next to each other.
 var (
-	GlyphQuestOpen   = "\U000f070c" // nf-md-rhombus_outline — hollow, not started
-	GlyphQuestActive = "\U000f02b9" // nf-md-google_nearby — underway
-	GlyphQuestDone   = "\U000f070b" // nf-md-rhombus — full solid, completed
+	GlyphQuestOpen     = "\U000f070c" // nf-md-rhombus_outline — hollow, not started
+	GlyphQuestActive   = "\U000f02b9" // nf-md-google_nearby — underway
+	GlyphQuestDone     = "\U000f070b" // nf-md-rhombus — full solid, completed
+	GlyphQuestCanceled = "\U000f073a" // nf-md-cancel — circle-slash, withdrawn
 
 	GlyphNoticeMain = "!" // Questboard notice — main quest available
 	GlyphNoticeSide = "?" // Questboard notice — side quest available
 
-	GlyphImportant   = "\U000f0737" // nf-md-arrow_up_bold — medium/high priority marker, shown left of a quest
-	GlyphPriorityLow = "\U000f072e" // nf-md-arrow_down_bold — low-priority (deprioritized) marker
+	// Priority markers, gamified as "heat": a flame for taken-up ranks (colored
+	// hot→warm for high→medium) and a snowflake for the cold back-burner (low).
+	GlyphPriority    = "\U000f0238" // nf-md-fire — high/medium priority, colored by rank
+	GlyphPriorityLow = "\U000f0717" // nf-md-snowflake — low priority (cold / back-burner)
 
 	GlyphExpanded  = "▾"
 	GlyphCollapsed = "▸"
@@ -57,7 +60,7 @@ var (
 	GlyphArchived = "\U000f003c" // nf-md-archive
 
 	// GlyphErrands marks the pinned Errands area — a signpost, distinct from the
-	// flag every user area (Banner) carries, so the home for loose quests + rites
+	// flag every user area carries, so the home for loose quests + rites
 	// reads as a fixture rather than one of your own areas (and stays in the
 	// quest-world vernacular — errands you run around town, not a to-do checklist).
 	GlyphErrands = "\U000f0781" // nf-md-sign_direction
@@ -95,10 +98,10 @@ var (
 
 	// Connection type emblems — one glyph per connection kind, shown inline
 	// after a quest's title (colored by status) and as each section's header in
-	// the detail view. NPC = a pinned Claude agent, Scrolls = Jira specs,
+	// the detail view. party member = a pinned Claude agent, Scrolls = Jira specs,
 	// Trails = GitHub PRs, Runes = LaunchDarkly flags — real brand/semantic
 	// Nerd Font glyphs instead of abstract dingbats.
-	GlyphConnNPC     = "\U000f06a9" // nf-md-robot — NPC — a pinned agent
+	GlyphConnParty   = "\U000f06a9" // nf-md-robot — party member — a pinned agent
 	GlyphConnScroll  = "\U000f0303" // nf-md-jira — Scrolls — a Jira spec
 	GlyphConnTrail   = "\uf407"     // nf-oct-git_pull_request — Trails — a GitHub PR
 	GlyphConnRune    = "\U000f0521" // nf-md-toggle_switch — Runes — a LaunchDarkly flag
@@ -162,6 +165,7 @@ var (
 	StyleName           = lipgloss.NewStyle()
 	StyleMuted          = lipgloss.NewStyle().Faint(true)
 	StyleDone           = lipgloss.NewStyle().Faint(true)
+	StyleCanceled       = lipgloss.NewStyle().Faint(true).Strikethrough(true)
 	StyleMain           lipgloss.Style
 	StyleSide           lipgloss.Style
 	StyleCursor         lipgloss.Style
@@ -169,6 +173,7 @@ var (
 	StyleKey            lipgloss.Style // a keyboard key in a hint ("enter to open") — muted orange
 	StyleImportant      lipgloss.Style // high priority
 	StylePriorityMedium lipgloss.Style // medium priority
+	StylePriorityLow    lipgloss.Style // low priority (cold)
 	StyleRunning        lipgloss.Style // integration "running" state
 	StyleMerged         lipgloss.Style // merged PR
 
@@ -237,6 +242,7 @@ func Init(darkBg bool) {
 	StyleKey = lipgloss.NewStyle().Foreground(ColorKey)  // keyboard key in a hint
 	StyleImportant = lipgloss.NewStyle().Bold(true).Foreground(ColorImportant)
 	StylePriorityMedium = lipgloss.NewStyle().Bold(true).Foreground(ColorPriorityMedium)
+	StylePriorityLow = StyleMuted // cold snowflake, grey so it recedes
 	StyleRunning = lipgloss.NewStyle().Foreground(ColorRunning)
 	StyleMerged = lipgloss.NewStyle().Foreground(ColorMerged)
 	StyleSelectedRow = lipgloss.NewStyle().Background(ColorSelected).Bold(true)

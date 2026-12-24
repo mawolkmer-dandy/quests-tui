@@ -13,14 +13,14 @@ import (
 	"github.com/mawolkmer-dandy/quests-tui/internal/ui"
 )
 
-// The Tavern is a borderless left "hall" (a directory of rooms, banners →
+// The Tavern is a borderless left "directory" (a directory of rooms, areas →
 // campaigns, and secondary doors) beside a floating content pane. It's
-// navigated master-detail: the cursor walks the hall (hallFocus), the pane
+// navigated master-detail: the cursor walks the directory (directoryFocus), the pane
 // live-previews whatever's selected, and Tab/→/Enter dives into the pane to act
-// on its quests (Esc returns to the hall). This replaces the old top door-strip.
+// on its quests (Esc returns to the directory). This replaces the old top door-strip.
 
-// hallSpan records a hall entry's screen row and identity for click routing.
-type hallSpan struct {
+// directorySpan records a directory entry's screen row and identity for click routing.
+type directorySpan struct {
 	y      int
 	target cursorTarget
 }
@@ -34,27 +34,27 @@ type paneLinkSpan struct {
 	url    string
 }
 
-// unassignedBanner is the sentinel BannerID for the "Unassigned" area that
-// gathers campaigns not filed under any real banner.
-const unassignedBanner = ""
+// unassignedArea is the sentinel AreaID for the "Unassigned" area that
+// gathers campaigns not filed under any real area.
+const unassignedArea = ""
 
-// errandsBanner is the reserved BannerID of the pinned "Errands" area — the
+// errandsArea is the reserved AreaID of the pinned "Errands" area — the
 // permanent home for campaign-less quests (one-off errands + recurring rites).
-// Always rendered first among the areas. It isn't stored in Store.Banners, so
-// findBanner returns nil for it and, like the synthetic "Unassigned", it can't
-// be renamed, reordered, or deleted. Shares ui.ErrandsBannerID so rendering can
+// Always rendered first among the areas. It isn't stored in Store.Areas, so
+// findArea returns nil for it and, like the synthetic "Unassigned", it can't
+// be renamed, reordered, or deleted. Shares ui.ErrandsAreaID so rendering can
 // give it its distinct treatment.
-const errandsBanner = ui.ErrandsBannerID
+const errandsArea = ui.ErrandsAreaID
 
 // errandsLabel is the display name of the pinned Errands area.
 const errandsLabel = "Errands"
 
-// hallRows is the left directory: the rooms group on top (Questboard · Vault ·
+// directoryRows is the left directory: the rooms group on top (Questboard · Vault ·
 // Runes · Lookouts, the latter two only when non-empty), then the areas —
-// each Banner with its campaigns nested beneath, ungrouped campaigns gathered
+// each Area with its campaigns nested beneath, ungrouped campaigns gathered
 // under an "Unassigned" area, and the "+ New" affordances at the base. Groups
-// are separated by blank rows (no rules) for a calmer, roomier hall.
-func (m *Model) hallRows() []ui.Row {
+// are separated by blank rows (no rules) for a calmer, roomier directory.
+func (m *Model) directoryRows() []ui.Row {
 	s := m.store
 	blank := ui.Row{Kind: ui.RowSpacer}
 	rows := []ui.Row{{Kind: ui.RowSection, Section: "inbox"}}
@@ -71,48 +71,48 @@ func (m *Model) hallRows() []ui.Row {
 
 	// Areas: a blank line separates each area; the campaigns within stay tight
 	// together beneath their header (the Things sidebar look).
-	appendArea := func(bannerID, label string) {
-		rows = append(rows, blank, ui.Row{Kind: ui.RowBanner, BannerID: bannerID, Label: label})
+	appendArea := func(areaID, label string) {
+		rows = append(rows, blank, ui.Row{Kind: ui.RowArea, AreaID: areaID, Label: label})
 		for i := range s.Projects {
-			if p := s.Projects[i]; !p.Archived && p.BannerID == bannerID {
+			if p := s.Projects[i]; !p.Archived && p.AreaID == areaID {
 				rows = append(rows, ui.Row{Kind: ui.RowProject, ProjectID: p.ID, Nested: true})
 			}
 		}
 	}
 	// Errands: the pinned home area for campaign-less quests — always first among
-	// the areas (above real banners, below the rooms).
-	appendArea(errandsBanner, errandsLabel)
-	for _, b := range s.Banners {
+	// the areas (above real areas, below the rooms).
+	appendArea(errandsArea, errandsLabel)
+	for _, b := range s.Areas {
 		appendArea(b.ID, b.Name)
 	}
 	for i := range s.Projects {
-		if p := s.Projects[i]; !p.Archived && p.BannerID == unassignedBanner {
-			appendArea(unassignedBanner, "Unassigned")
+		if p := s.Projects[i]; !p.Archived && p.AreaID == unassignedArea {
+			appendArea(unassignedArea, "Unassigned")
 			break
 		}
 	}
-	// No "+ New" rows: Ctrl+N adds a Banner, Enter adds a campaign under the
+	// No "+ New" rows: Ctrl+N adds an Area, Enter adds a campaign under the
 	// selected area (see the footer shortcuts).
 	return rows
 }
 
-// paneRows is the content of whatever the hall has selected — a room's list, a
-// banner's area overview, or a campaign's quests. This IS visibleRows() in the
+// paneRows is the content of whatever the directory has selected — a room's list, a
+// area's area overview, or a campaign's quests. This IS visibleRows() in the
 // Tavern, so the cursor and every action operate on it.
 func (m *Model) paneRows() []ui.Row {
-	switch m.hallCursor.kind {
+	switch m.directoryCursor.kind {
 	case ui.RowSection:
-		return m.sectionRows(m.hallCursor.section)
-	case ui.RowBanner:
-		return m.bannerPaneRows(m.hallCursor.bannerID)
+		return m.sectionRows(m.directoryCursor.section)
+	case ui.RowArea:
+		return m.areaPaneRows(m.directoryCursor.areaID)
 	case ui.RowProject:
-		return m.campaignPaneRows(m.hallCursor.projectID)
+		return m.campaignPaneRows(m.directoryCursor.projectID)
 	}
 	return nil
 }
 
 // campaignPaneRows is a campaign's view: its editable name/progress header, then
-// its quests grouped Active / Later / Vaulted — the same status split the banner
+// its quests grouped Active / Later / Vaulted — the same status split the area
 // uses one level up. (A campaign's description/notes editor is the retiring
 // modal for now; the quest list is the fluid part.)
 func (m *Model) campaignPaneRows(projectID string) []ui.Row {
@@ -133,11 +133,13 @@ func (m *Model) campaignPaneRows(projectID string) []ui.Row {
 		rows = append(rows, ui.Row{Kind: ui.RowSpacer})
 	}
 
-	var activeQ, laterQ, doneQ, vaultedQ []string
+	var activeQ, laterQ, doneQ, canceledQ, vaultedQ []string
 	for _, q := range ui.QuestsForCampaign(s, projectID) { // sorted, excludes vaulted
 		switch {
 		case q.Status == model.StatusActive:
 			activeQ = append(activeQ, q.ID)
+		case q.Status == model.StatusCanceled:
+			canceledQ = append(canceledQ, q.ID)
 		case q.Status == model.StatusDone:
 			doneQ = append(doneQ, q.ID)
 		default:
@@ -181,6 +183,8 @@ func (m *Model) campaignPaneRows(projectID string) []ui.Row {
 	}
 	// Done — completed quests, resting until vaulted, in their own group.
 	group("Done", doneQ)
+	// Cancelled — withdrawn quests, kept for their history, below the done ones.
+	group("Cancelled", canceledQ)
 	if len(vaultedQ) > 0 {
 		section := "camp:" + projectID
 		expanded := m.collapsedProjects[ui.VaultOpenKey(section)]
@@ -214,7 +218,7 @@ func (m *Model) campaignPaneRows(projectID string) []ui.Row {
 	return rows
 }
 
-// campState classifies a campaign for the banner overview.
+// campState classifies a campaign for the area overview.
 type campState int
 
 const (
@@ -225,7 +229,7 @@ const (
 )
 
 // campaignState derives a campaign's status: vaulted when archived, done when
-// completed (resting in the hall until you vault it), active when it has at
+// completed (resting in the directory until you vault it), active when it has at
 // least one taken-up (active) quest, else later (open backlog).
 func (m *Model) campaignState(p *model.Project) campState {
 	if p.Archived {
@@ -242,32 +246,32 @@ func (m *Model) campaignState(p *model.Project) campState {
 	return campLater
 }
 
-// bannerPaneRows is a Banner's area overview: loose quests and campaigns split
+// areaPaneRows is an Area's area overview: loose quests and campaigns split
 // into Active / Later / Vaulted, quests listed before campaigns in each group.
 // Campaigns show as single rows (Enter/Tab drills into their own view) — the
-// banner never lists quests-in-campaigns, only the campaigns themselves. A
+// area never lists quests-in-campaigns, only the campaigns themselves. A
 // campaign's active/later state is derived from whether it holds active work.
-func (m *Model) bannerPaneRows(bannerID string) []ui.Row {
+func (m *Model) areaPaneRows(areaID string) []ui.Row {
 	s := m.store
-	real := bannerID != unassignedBanner // the synthetic "Unassigned" holds only campaigns
+	real := areaID != unassignedArea // the synthetic "Unassigned" holds only campaigns
 
-	header := ui.Row{Kind: ui.RowBanner, BannerID: bannerID, Bare: true}
-	switch bannerID {
-	case unassignedBanner:
+	header := ui.Row{Kind: ui.RowArea, AreaID: areaID, Bare: true}
+	switch areaID {
+	case unassignedArea:
 		header.Label = "Unassigned"
-	case errandsBanner:
-		header.Label = errandsLabel // synthetic — findBanner can't supply the name
+	case errandsArea:
+		header.Label = errandsLabel // synthetic — findArea can't supply the name
 	}
-	rows := []ui.Row{header, {Kind: ui.RowSpacer}} // banner title + breathing room below it
+	rows := []ui.Row{header, {Kind: ui.RowSpacer}} // area title + breathing room below it
 
-	var activeQ, laterQ, doneQ, vaultedQ []string
+	var activeQ, laterQ, doneQ, canceledQ, vaultedQ []string
 	if real {
 		// Collect the loose quests and order them by priority (like a campaign's
 		// pane does) — else low-priority quests would sit in raw store order,
 		// above no-priority ones.
 		var loose []model.Quest
 		for _, q := range s.Quests {
-			if q.ProjectID == "" && q.BannerID == bannerID {
+			if q.ProjectID == "" && q.AreaID == areaID {
 				loose = append(loose, q)
 			}
 		}
@@ -278,6 +282,8 @@ func (m *Model) bannerPaneRows(bannerID string) []ui.Row {
 				vaultedQ = append(vaultedQ, q.ID)
 			case q.Status == model.StatusActive:
 				activeQ = append(activeQ, q.ID)
+			case q.Status == model.StatusCanceled:
+				canceledQ = append(canceledQ, q.ID)
 			case q.Status == model.StatusDone:
 				doneQ = append(doneQ, q.ID)
 			default:
@@ -288,7 +294,7 @@ func (m *Model) bannerPaneRows(bannerID string) []ui.Row {
 	var activeC, laterC, doneC, vaultedC []string
 	for i := range s.Projects {
 		p := &s.Projects[i]
-		if p.BannerID != bannerID {
+		if p.AreaID != areaID {
 			continue
 		}
 		switch m.campaignState(p) {
@@ -311,7 +317,7 @@ func (m *Model) bannerPaneRows(bannerID string) []ui.Row {
 	}
 	// The pinned Errands area holds only loose quests — it never lists or offers
 	// to add campaigns.
-	errands := bannerID == errandsBanner
+	errands := areaID == errandsArea
 	noLooseQuests := real && len(activeQ)+len(laterQ) == 0
 	noCampaigns := len(activeC)+len(laterC) == 0
 
@@ -322,7 +328,7 @@ func (m *Model) bannerPaneRows(bannerID string) []ui.Row {
 			rows = append(rows, quest(id, dim))
 		}
 		if noLooseQuests {
-			rows = append(rows, ui.Row{Kind: ui.RowNewQuest, BannerID: bannerID, Label: "+ add quest"})
+			rows = append(rows, ui.Row{Kind: ui.RowNewQuest, AreaID: areaID, Label: "+ add quest"})
 		}
 		if errands {
 			return // no campaigns under Errands
@@ -334,7 +340,7 @@ func (m *Model) bannerPaneRows(bannerID string) []ui.Row {
 			rows = append(rows, camp(id, dim))
 		}
 		if noCampaigns {
-			rows = append(rows, ui.Row{Kind: ui.RowNewProject, BannerID: bannerID, Label: "+ add campaign"})
+			rows = append(rows, ui.Row{Kind: ui.RowNewProject, AreaID: areaID, Label: "+ add campaign"})
 		}
 	}
 
@@ -366,10 +372,12 @@ func (m *Model) bannerPaneRows(bannerID string) []ui.Row {
 	}
 	// Done — completed campaigns/quests, resting until vaulted, in their own group.
 	group("Done", doneQ, doneC)
+	// Cancelled — withdrawn loose quests, kept for their history, below Done.
+	group("Cancelled", canceledQ, nil)
 
 	// Vaulted — collapsed by default.
 	if n := len(vaultedQ) + len(vaultedC); n > 0 {
-		section := "banner:" + bannerID
+		section := "banner:" + areaID
 		expanded := m.collapsedProjects[ui.VaultOpenKey(section)]
 		rows = append(rows,
 			ui.Row{Kind: ui.RowSpacer},
@@ -387,14 +395,14 @@ func (m *Model) bannerPaneRows(bannerID string) []ui.Row {
 	return rows
 }
 
-// drillIntoCampaign navigates from a banner overview into one of its campaigns —
-// selecting it in the hall and diving into its view.
+// drillIntoCampaign navigates from an area overview into one of its campaigns —
+// selecting it in the directory and diving into its view.
 func (m *Model) drillIntoCampaign(projectID string) {
-	m.selectHallTarget(cursorTarget{kind: ui.RowProject, projectID: projectID})
+	m.selectDirectoryTarget(cursorTarget{kind: ui.RowProject, projectID: projectID})
 	m.diveIntoPane()
 }
 
-// navigateToQuest jumps the hall to a quest's container (campaign / area /
+// navigateToQuest jumps the directory to a quest's container (campaign / area /
 // Questboard), dives into the pane, and lands the cursor on the quest itself —
 // the "go to this quest" the search modal fires when a quest is chosen.
 func (m *Model) navigateToQuest(questID string) {
@@ -406,15 +414,15 @@ func (m *Model) navigateToQuest(questID string) {
 	switch {
 	case q.ProjectID != "":
 		container = cursorTarget{kind: ui.RowProject, projectID: q.ProjectID}
-	case q.BannerID != "":
-		container = cursorTarget{kind: ui.RowBanner, bannerID: q.BannerID}
+	case q.AreaID != "":
+		container = cursorTarget{kind: ui.RowArea, areaID: q.AreaID}
 	default:
 		container = cursorTarget{kind: ui.RowSection, section: "inbox"}
 	}
-	m.selectHallTarget(container)
+	m.selectDirectoryTarget(container)
 	for _, r := range m.paneRows() {
 		if r.Kind == ui.RowQuest && r.QuestID == questID {
-			m.hallFocus = false
+			m.directoryFocus = false
 			m.scrollOffset = 0
 			m.setCursor(r)
 			return
@@ -424,25 +432,25 @@ func (m *Model) navigateToQuest(questID string) {
 }
 
 // escFromPane handles Esc while focused in the Tavern pane. Inside a campaign it
-// steps UP to that campaign's banner view first, so Esc walks the hierarchy
-// campaign → banner → sidebar; a second Esc from the banner then hands focus to
-// the hall. Anywhere else (a banner, a room) Esc goes straight to the hall.
+// steps UP to that campaign's area view first, so Esc walks the hierarchy
+// campaign → area → sidebar; a second Esc from the area then hands focus to
+// the directory. Anywhere else (an area, a room) Esc goes straight to the directory.
 func (m *Model) escFromPane() {
-	if m.hallCursor.kind == ui.RowProject {
-		if p := m.findProject(m.hallCursor.projectID); p != nil {
-			target := cursorTarget{kind: ui.RowBanner, bannerID: p.BannerID}
-			if findRowIndex(m.hallRows(), target) >= 0 {
-				m.selectHallTarget(target)
+	if m.directoryCursor.kind == ui.RowProject {
+		if p := m.findProject(m.directoryCursor.projectID); p != nil {
+			target := cursorTarget{kind: ui.RowArea, areaID: p.AreaID}
+			if findRowIndex(m.directoryRows(), target) >= 0 {
+				m.selectDirectoryTarget(target)
 				m.diveIntoPane()
 				return
 			}
 		}
 	}
-	m.returnToHall()
+	m.returnToDirectory()
 }
 
-// hallRoomLabel is the display name for a room section.
-func hallRoomLabel(section string) string {
+// directoryRoomLabel is the display name for a room section.
+func directoryRoomLabel(section string) string {
 	switch section {
 	case "inbox":
 		return "Questboard"
@@ -458,35 +466,35 @@ func hallRoomLabel(section string) string {
 	return section
 }
 
-// ensureHallCursor makes sure the hall selection points at a live entry,
+// ensureDirectoryCursor makes sure the directory selection points at a live entry,
 // seeding it (preferring the first area or campaign, else the Questboard) on
-// first entry to the Tavern. It only fixes the hall selection — it must NOT
+// first entry to the Tavern. It only fixes the directory selection — it must NOT
 // touch the pane cursor (m.cursor), since it's called from visibleRows() and a
 // side effect there would clobber a deliberately-placed cursor.
-func (m *Model) ensureHallCursor() {
-	rows := m.hallRows()
-	if findRowIndex(rows, m.hallCursor) >= 0 {
+func (m *Model) ensureDirectoryCursor() {
+	rows := m.directoryRows()
+	if findRowIndex(rows, m.directoryCursor) >= 0 {
 		return
 	}
 	// Prefer the first campaign (its pane shows quests to work on), else the
 	// first area, else the first selectable entry (the Questboard room).
-	for _, want := range []ui.RowKind{ui.RowProject, ui.RowBanner} {
+	for _, want := range []ui.RowKind{ui.RowProject, ui.RowArea} {
 		for _, r := range rows {
 			if r.Kind == want {
-				m.hallCursor = targetFromRow(r)
-				m.hallFocus = true
+				m.directoryCursor = targetFromRow(r)
+				m.directoryFocus = true
 				return
 			}
 		}
 	}
 	if r, ok := nearestSelectableRow(rows, 0); ok {
-		m.hallCursor = targetFromRow(r)
-		m.hallFocus = true
+		m.directoryCursor = targetFromRow(r)
+		m.directoryFocus = true
 	}
 }
 
 // syncPaneCursor pre-positions the pane cursor on the first row of the current
-// selection (so diving in is instant) without stealing focus from the hall.
+// selection (so diving in is instant) without stealing focus from the directory.
 func (m *Model) syncPaneCursor() {
 	m.scrollOffset = 0
 	if r, ok := nearestSelectableRow(m.paneRows(), 0); ok {
@@ -497,10 +505,10 @@ func (m *Model) syncPaneCursor() {
 	m.editor = nil
 }
 
-// moveHallCursor steps the hall selection, refreshing the pane preview.
-func (m *Model) moveHallCursor(delta int) {
-	rows := m.hallRows()
-	idx := findRowIndex(rows, m.hallCursor)
+// moveDirectoryCursor steps the directory selection, refreshing the pane preview.
+func (m *Model) moveDirectoryCursor(delta int) {
+	rows := m.directoryRows()
+	idx := findRowIndex(rows, m.directoryCursor)
 	if idx < 0 {
 		idx = 0
 	}
@@ -523,7 +531,7 @@ func (m *Model) moveHallCursor(delta int) {
 		return
 	}
 	m.commitEdit()
-	m.hallCursor = targetFromRow(rows[next])
+	m.directoryCursor = targetFromRow(rows[next])
 	m.cursorMoved = true
 	m.syncPaneCursor()
 }
@@ -536,15 +544,15 @@ func (m *Model) diveIntoPane() {
 	if !ok {
 		return
 	}
-	m.hallFocus = false
+	m.directoryFocus = false
 	m.scrollOffset = 0
 	m.setCursor(r)
 }
 
-// returnToHall hands focus back to the hall (committing any pane edit first,
+// returnToDirectory hands focus back to the directory (committing any pane edit first,
 // then dropping an unnamed draft quest/campaign so leaving the pane doesn't
 // strand an empty row).
-func (m *Model) returnToHall() {
+func (m *Model) returnToDirectory() {
 	fromNote := ""
 	if m.cursor.kind == ui.RowBodyLine {
 		fromNote = m.cursor.projectID
@@ -555,33 +563,33 @@ func (m *Model) returnToHall() {
 		m.pruneTrailingEmptyNotes(fromNote)
 	}
 	m.editor = nil
-	m.hallFocus = true
+	m.directoryFocus = true
 	m.cursorMoved = true
 }
 
-// selectHallTarget jumps the hall selection to a specific target (used by the
-// fuzzy jump and hall clicks), refreshing the pane.
-func (m *Model) selectHallTarget(t cursorTarget) {
-	rows := m.hallRows()
+// selectDirectoryTarget jumps the directory selection to a specific target (used by the
+// fuzzy jump and directory clicks), refreshing the pane.
+func (m *Model) selectDirectoryTarget(t cursorTarget) {
+	rows := m.directoryRows()
 	if findRowIndex(rows, t) < 0 {
 		return
 	}
 	m.commitEdit()
 	m.discardEmptyPaneDraft()
-	m.hallCursor = t
-	m.hallFocus = true
+	m.directoryCursor = t
+	m.directoryFocus = true
 	m.cursorMoved = true
 	m.syncPaneCursor()
 }
 
-// renderHallRow renders one hall entry to a single line of the given width.
+// renderDirectoryRow renders one directory entry to a single line of the given width.
 // selected marks the entry the pane is currently showing; focused is whether
-// the hall (vs the pane) currently holds the cursor.
-func (m *Model) renderHallRow(row ui.Row, selected, focused bool, width int) string {
+// the directory (vs the pane) currently holds the cursor.
+func (m *Model) renderDirectoryRow(row ui.Row, selected, focused bool, width int) string {
 	if row.Kind == ui.RowSpacer {
 		return ""
 	}
-	// The cursor "›" shows only while the hall holds focus; a selected-but-
+	// The cursor "›" shows only while the directory holds focus; a selected-but-
 	// unfocused entry stays highlighted (so you can see what the pane is showing)
 	// without an active caret.
 	mark := "  "
@@ -590,7 +598,7 @@ func (m *Model) renderHallRow(row ui.Row, selected, focused bool, width int) str
 	}
 	switch row.Kind {
 	case ui.RowSection:
-		label, count := hallRoomLabel(row.Section), m.hallRoomCount(row.Section)
+		label, count := directoryRoomLabel(row.Section), m.directoryRoomCount(row.Section)
 		motif := sectionMotif(row.Section)
 		nameStyle := ui.StyleName
 		glyphStyle := ui.StyleMuted
@@ -603,8 +611,8 @@ func (m *Model) renderHallRow(row ui.Row, selected, focused bool, width int) str
 			body += ui.StyleMuted.Render(fmt.Sprintf("  %d", count))
 		}
 		return mark + body
-	case ui.RowBanner:
-		b := m.findBanner(row.BannerID)
+	case ui.RowArea:
+		b := m.findArea(row.AreaID)
 		nm := row.Label
 		if b != nil {
 			nm = b.Name
@@ -613,9 +621,9 @@ func (m *Model) renderHallRow(row ui.Row, selected, focused bool, width int) str
 		if b != nil && b.Icon != "" {
 			glyph = b.Icon
 		}
-		count := ui.StyleMuted.Render(fmt.Sprintf(" (%d)", ui.BannerItemCount(m.store, row.BannerID)))
-		// The synthetic "Unassigned" area reads softer than a real banner.
-		if row.BannerID == unassignedBanner {
+		count := ui.StyleMuted.Render(fmt.Sprintf(" (%d)", ui.AreaItemCount(m.store, row.AreaID)))
+		// The synthetic "Unassigned" area reads softer than a real area.
+		if row.AreaID == unassignedArea {
 			nameStyle := ui.StyleMuted
 			if selected {
 				nameStyle = lipgloss.NewStyle().Bold(true).Foreground(ui.ColorHeading)
@@ -624,7 +632,7 @@ func (m *Model) renderHallRow(row ui.Row, selected, focused bool, width int) str
 		}
 		// The pinned Errands area gets the tavern's warm accent and a checklist
 		// emblem, so it reads as a fixture rather than one of your own areas.
-		if row.BannerID == errandsBanner {
+		if row.AreaID == errandsArea {
 			nameStyle := lipgloss.NewStyle().Foreground(ui.ColorAccent)
 			if selected {
 				nameStyle = nameStyle.Bold(true)
@@ -655,31 +663,31 @@ func (m *Model) renderHallRow(row ui.Row, selected, focused bool, width int) str
 			indent = "    "
 		}
 		return mark + indent + ui.PriorityIndicator(p.Priority) + ring + " " + nameStyle.Render(p.Name)
-	case ui.RowNewBanner:
-		return mark + ui.StyleMuted.Render("+ New Banner")
+	case ui.RowNewArea:
+		return mark + ui.StyleMuted.Render("+ New Area")
 	case ui.RowNewProject:
 		return mark + ui.StyleMuted.Render("+ New Campaign")
 	}
 	return mark
 }
 
-// activateHallEntry acts on the focused hall entry: a "+ New" affordance
-// creates a banner / ungrouped campaign (and dives into the pane to name it);
+// activateDirectoryEntry acts on the focused directory entry: a "+ New" affordance
+// creates an area / ungrouped campaign (and dives into the pane to name it);
 // anything else just dives into the pane.
-func (m *Model) activateHallEntry() tea.Cmd {
-	switch m.hallCursor.kind {
-	case ui.RowNewBanner:
-		b := model.Banner{ID: store.NewID(), Name: ""}
-		m.store.Banners = append(m.store.Banners, b)
+func (m *Model) activateDirectoryEntry() tea.Cmd {
+	switch m.directoryCursor.kind {
+	case ui.RowNewArea:
+		b := model.Area{ID: store.NewID(), Name: ""}
+		m.store.Areas = append(m.store.Areas, b)
 		m.save()
-		m.hallCursor = cursorTarget{kind: ui.RowBanner, bannerID: b.ID}
-		m.diveIntoPane() // first pane row is the banner header — edit its name
+		m.directoryCursor = cursorTarget{kind: ui.RowArea, areaID: b.ID}
+		m.diveIntoPane() // first pane row is the area header — edit its name
 		return nil
 	case ui.RowNewProject:
-		p := model.Project{ID: store.NewID(), Name: "", BannerID: m.hallCursor.bannerID}
+		p := model.Project{ID: store.NewID(), Name: "", AreaID: m.directoryCursor.areaID}
 		m.store.Projects = append(m.store.Projects, p)
 		m.save()
-		m.hallCursor = cursorTarget{kind: ui.RowProject, projectID: p.ID}
+		m.directoryCursor = cursorTarget{kind: ui.RowProject, projectID: p.ID}
 		m.diveIntoPane()
 		return nil
 	}
@@ -687,8 +695,8 @@ func (m *Model) activateHallEntry() tea.Cmd {
 	return nil
 }
 
-// hallRoomCount is the count badge shown beside a room in the hall.
-func (m *Model) hallRoomCount(section string) int {
+// directoryRoomCount is the count badge shown beside a room in the directory.
+func (m *Model) directoryRoomCount(section string) int {
 	switch section {
 	case "inbox":
 		return ui.CountInbox(m.store)
@@ -704,19 +712,38 @@ func (m *Model) hallRoomCount(section string) int {
 	return 0
 }
 
-// hallColWidth is the fixed width of the left directory column.
-func hallColWidth(contentW int) int { return clampInt(contentW/3, 18, 36) }
+// directoryColWidth is the fixed width of the left directory column.
+func directoryColWidth(contentW int) int { return clampInt(contentW/3, 18, 36) }
 
-// hallGap is the breathing room between the left hall and the content pane.
-const hallGap = 6
+// directoryGap is the breathing room between the left directory and the content pane.
+const directoryGap = 6
 
-// renderTavernView draws the borderless hall + content pane. The header (mode
+// tavernBodyMetrics is the Tavern's fixed vertical layout: a small top/bottom
+// gutter (viewVPad) and a body that fills the rest of the window, so the
+// directory+pane cover the full screen height instead of sitting in a compact block
+// with large empty gutters. Shared by the resting view and the mode-dissolve
+// transition so the transition's final frame matches the resting layout.
+func (m *Model) tavernBodyMetrics(headerLines, footerH int) (topPad, bodyGap, footerGap, colBodyH int) {
+	bodyGap, footerGap = 2, 1
+	topPad = viewVPad
+	chrome := headerLines + bodyGap + footerGap + footerH
+	colBodyH = m.height - chrome - 2*topPad
+	if colBodyH < 1 {
+		colBodyH = 1
+	}
+	return topPad, bodyGap, footerGap, colBodyH
+}
+
+// renderTavernView draws the borderless directory + content pane. The header (mode
 // toggle + greeting) is pinned to a fixed top; below it the two columns float
 // side by side, each scrolling to follow its own cursor.
 func (m *Model) renderTavernView() string {
-	m.ensureHallCursor()
+	m.ensureDirectoryCursor()
 
-	contentW := clampInt(m.width-4, 40, 130)
+	contentW := m.width - 2*tavernHPad
+	if contentW < 40 {
+		contentW = 40
+	}
 	outer := (m.width - contentW) / 2
 	if outer < 0 {
 		outer = 0
@@ -724,63 +751,50 @@ func (m *Model) renderTavernView() string {
 	m.leftMargin = outer
 	margin := strings.Repeat(" ", outer)
 
-	hallW := hallColWidth(contentW)
-	paneW := contentW - hallW - hallGap
+	directoryW := directoryColWidth(contentW)
+	paneW := contentW - directoryW - directoryGap
 	if paneW < 20 {
 		paneW = 20
 	}
-	m.hallColX, m.hallColW = outer, hallW
-	m.paneColX, m.paneColW = outer+hallW+hallGap, paneW
+	m.directoryColX, m.directoryColW = outer, directoryW
+	m.paneColX, m.paneColW = outer+directoryW+directoryGap, paneW
 
 	header := []string{
 		m.renderModeToggle(contentW),
 		ui.CenterText(ui.StyleMuted.Render(m.subtitle), contentW),
 	}
 	footer := indentLines(m.statusBar(contentW), margin)
-	hallRows := m.hallRows()
+	directoryRows := m.directoryRows()
 	paneRows := m.paneRows()
 
-	hallIdx := findRowIndex(hallRows, m.hallCursor)
+	directoryIdx := findRowIndex(directoryRows, m.directoryCursor)
 	paneIdx := -1
-	if !m.hallFocus {
+	if !m.directoryFocus {
 		paneIdx = findRowIndex(paneRows, m.cursor)
 	}
 	hoverIdx := -1
-	if m.hover != nil && !m.hallFocus {
+	if m.hover != nil && !m.directoryFocus {
 		hoverIdx = findRowIndex(paneRows, *m.hover)
 	}
 
 	// Reset the per-render click maps before rendering rows records into them.
-	m.hallSpans = m.hallSpans[:0]
+	m.directorySpans = m.directorySpans[:0]
 	m.hintSpans = map[int][]hintSpan{}
 	m.codeSpans = map[int][]codeSpan{}
 	m.paneLinkSpans = m.paneLinkSpans[:0]
 
 	// Pane rows expand to screen lines (a campaign note soft-wraps its prose);
-	// the hall stays one row per line. The two columns scroll independently.
+	// the directory stays one row per line. The two columns scroll independently.
 	paneLines, paneLineRow, paneRowFirst := m.expandedPaneLines(paneRows, paneW, paneIdx, hoverIdx)
 	m.paneLineRow = paneLineRow
 
-	// Vertical layout: a comfortable, roughly equal margin top and bottom. The
-	// body fills the available height so the hall doesn't scroll before it must
-	// and the tall Vault has room — but it's still a FIXED height (depends only on
-	// the window, not the selected page), so the Tavern keeps one size instead of
+	// Vertical layout: a small top/bottom gutter with the body filling the rest of
+	// the window (see tavernBodyMetrics), so the Tavern covers the full screen
+	// height instead of a compact block. It's a FIXED height (depends only on the
+	// window, not the selected page), so the Tavern keeps one size instead of
 	// snapping between a short page (an errand) and a tall one (the Vault). Short
 	// pages pad with blank space; taller content scrolls within it.
-	const bodyGap, footerGap = 3, 2
-	comfy := clampInt(m.height/8, 2, 4)
-	chrome := len(header) + bodyGap + footerGap + lipgloss.Height(footer)
-	colBodyH := m.height - chrome - 2*comfy
-	if colBodyH < 1 {
-		colBodyH = 1
-	}
-	topPad := (m.height - chrome - colBodyH) / 2
-	if topPad < comfy {
-		topPad = comfy
-	}
-	if topPad < 0 {
-		topPad = 0
-	}
+	topPad, bodyGap, footerGap, colBodyH := m.tavernBodyMetrics(len(header), lipgloss.Height(footer))
 	colTop := topPad + len(header) + bodyGap
 
 	// The cursor's first screen line (a wrapped note occupies several).
@@ -788,18 +802,18 @@ func (m *Model) renderTavernView() string {
 	if paneIdx >= 0 {
 		paneVisIdx = paneRowFirst[paneIdx]
 	}
-	m.hallScroll = followScroll(len(hallRows), hallIdx, m.hallScroll, colBodyH, m.hallFocus && m.cursorMoved)
-	m.scrollOffset = followScroll(len(paneLines), paneVisIdx, m.scrollOffset, colBodyH, !m.hallFocus && m.cursorMoved)
+	m.directoryScroll = followScroll(len(directoryRows), directoryIdx, m.directoryScroll, colBodyH, m.directoryFocus && m.cursorMoved)
+	m.scrollOffset = followScroll(len(paneLines), paneVisIdx, m.scrollOffset, colBodyH, !m.directoryFocus && m.cursorMoved)
 	// Cache each column's max scroll so the wheel can move a column even when it
-	// doesn't hold the cursor (e.g. peeking a long pane while focus is in the hall).
-	m.hallScrollMax = maxInt(0, len(hallRows)-colBodyH)
+	// doesn't hold the cursor (e.g. peeking a long pane while focus is in the directory).
+	m.directoryScrollMax = maxInt(0, len(directoryRows)-colBodyH)
 	m.scrollMax = maxInt(0, len(paneLines)-colBodyH)
 
 	m.rowsScreenTop = colTop
 
 	// Record the cursor's screen cell for overlay bursts (pane side only).
 	m.cursorScreenY = -1
-	if !m.hallFocus && paneVisIdx >= m.scrollOffset && paneVisIdx < m.scrollOffset+colBodyH {
+	if !m.directoryFocus && paneVisIdx >= m.scrollOffset && paneVisIdx < m.scrollOffset+colBodyH {
 		m.cursorScreenY = colTop + (paneVisIdx - m.scrollOffset)
 		m.cursorScreenX = m.paneColX
 	}
@@ -817,9 +831,9 @@ func (m *Model) renderTavernView() string {
 	m.tavernHelpRow = topPad
 
 	for i := 0; i < colBodyH; i++ {
-		hallLine := m.hallLineAt(hallRows, m.hallScroll, i, colBodyH, hallW, hallIdx, colTop)
+		directoryLine := m.directoryLineAt(directoryRows, m.directoryScroll, i, colBodyH, directoryW, directoryIdx, colTop)
 		paneLine := m.paneVisLineAt(paneLines, i, colBodyH)
-		b.WriteString(clip.Render(margin+fitWidth(hallLine, hallW)+strings.Repeat(" ", hallGap)+paneLine) + "\n")
+		b.WriteString(clip.Render(margin+fitWidth(directoryLine, directoryW)+strings.Repeat(" ", directoryGap)+paneLine) + "\n")
 	}
 	// The footer sits just below the body (padToScreen fills the balanced bottom
 	// margin) — static, appearing at once like Camp's rather than animating in.
@@ -850,40 +864,40 @@ func (m *Model) currentBodyAbsolute() []string {
 	return out
 }
 
-// tavernBodyAbsolute renders the hall+pane body to absolute (margin-baked) lines
+// tavernBodyAbsolute renders the directory+pane body to absolute (margin-baked) lines
 // for the dissolve capture.
 func (m *Model) tavernBodyAbsolute() []string {
 	contentW := clampInt(m.width-4, 40, 130)
 	margin := strings.Repeat(" ", max0((m.width-contentW)/2))
-	hallW := hallColWidth(contentW)
-	paneW := contentW - hallW - hallGap
+	directoryW := directoryColWidth(contentW)
+	paneW := contentW - directoryW - directoryGap
 	if paneW < 20 {
 		paneW = 20
 	}
-	hallRows := m.hallRows()
+	directoryRows := m.directoryRows()
 	paneRows := m.paneRows()
-	n := len(hallRows)
+	n := len(directoryRows)
 	if len(paneRows) > n {
 		n = len(paneRows)
 	}
 	out := make([]string, 0, n)
 	for i := 0; i < n; i++ {
-		hallLine := ""
-		if i < len(hallRows) {
-			hallLine = m.renderHallRow(hallRows[i], false, false, hallW)
+		directoryLine := ""
+		if i < len(directoryRows) {
+			directoryLine = m.renderDirectoryRow(directoryRows[i], false, false, directoryW)
 		}
 		paneLine := ""
 		if i < len(paneRows) && paneRows[i].Kind != ui.RowSpacer {
 			paneLine, _ = ui.RenderRow(paneRows[i], m.store, "", false, false, paneW, "")
 		}
-		out = append(out, margin+fitWidth(hallLine, hallW)+strings.Repeat(" ", hallGap)+paneLine)
+		out = append(out, margin+fitWidth(directoryLine, directoryW)+strings.Repeat(" ", directoryGap)+paneLine)
 	}
 	return out
 }
 
-// hallLineAt renders the hall column's line i (with fold markers), recording a
+// directoryLineAt renders the directory column's line i (with fold markers), recording a
 // click span for a selectable entry.
-func (m *Model) hallLineAt(rows []ui.Row, scroll, i, viewH, width, cursorIdx, colTop int) string {
+func (m *Model) directoryLineAt(rows []ui.Row, scroll, i, viewH, width, cursorIdx, colTop int) string {
 	if i == 0 && scroll > 0 {
 		return ui.StyleMuted.Render(ellipsis)
 	}
@@ -896,9 +910,9 @@ func (m *Model) hallLineAt(rows []ui.Row, scroll, i, viewH, width, cursorIdx, co
 	}
 	row := rows[src]
 	if row.Selectable() {
-		m.hallSpans = append(m.hallSpans, hallSpan{y: colTop + i, target: targetFromRow(row)})
+		m.directorySpans = append(m.directorySpans, directorySpan{y: colTop + i, target: targetFromRow(row)})
 	}
-	return m.renderHallRow(row, src == cursorIdx, m.hallFocus, width)
+	return m.renderDirectoryRow(row, src == cursorIdx, m.directoryFocus, width)
 }
 
 // expandedPaneLines renders paneRows to a flat list of screen lines — every row
@@ -981,7 +995,7 @@ func followScroll(total, cursorIdx, scroll, viewH int, follow bool) int {
 	return scroll
 }
 
-// handleTavernClick routes a left-click in the Tavern to the mode toggle, a hall
+// handleTavernClick routes a left-click in the Tavern to the mode toggle, a directory
 // entry, or a pane row.
 func (m *Model) handleTavernClick(msg tea.MouseClickMsg) tea.Cmd {
 	mouse := msg.Mouse()
@@ -1001,13 +1015,13 @@ func (m *Model) handleTavernClick(msg tea.MouseClickMsg) tea.Cmd {
 		}
 		return nil
 	}
-	// Hall column: a click selects that entry.
-	if mouse.X >= m.hallColX && mouse.X < m.hallColX+m.hallColW {
-		for _, sp := range m.hallSpans {
+	// Directory column: a click selects that entry.
+	if mouse.X >= m.directoryColX && mouse.X < m.directoryColX+m.directoryColW {
+		for _, sp := range m.directorySpans {
 			if sp.y == mouse.Y {
-				m.selectHallTarget(sp.target)
-				if sp.target.kind == ui.RowNewBanner || sp.target.kind == ui.RowNewProject {
-					return m.activateHallEntry() // clicking a "+ New" creates + dives in
+				m.selectDirectoryTarget(sp.target)
+				if sp.target.kind == ui.RowNewArea || sp.target.kind == ui.RowNewProject {
+					return m.activateDirectoryEntry() // clicking a "+ New" creates + dives in
 				}
 				return nil
 			}
@@ -1030,7 +1044,7 @@ func (m *Model) handleTavernClick(msg tea.MouseClickMsg) tea.Cmd {
 		// the same gesture as a quest body link — checked before the row click.
 		for _, sp := range m.paneLinkSpans {
 			if sp.vis == visIdx && mouse.X >= sp.x0 && mouse.X < sp.x1 {
-				m.hallFocus = false
+				m.directoryFocus = false
 				return m.clickLink(sp.url)
 			}
 		}
@@ -1038,7 +1052,7 @@ func (m *Model) handleTavernClick(msg tea.MouseClickMsg) tea.Cmd {
 		if idx < 0 {
 			return nil
 		}
-		m.hallFocus = false
+		m.directoryFocus = false
 		return m.clickRowAt(m.paneRows(), idx, mouse, m.paneColX)
 	}
 	return nil
@@ -1051,8 +1065,8 @@ func (m *Model) handleTavernWheel(msg tea.MouseWheelMsg) tea.Cmd {
 	if mouse.Button == tea.MouseWheelUp {
 		delta = -1
 	}
-	if mouse.X >= m.hallColX && mouse.X < m.hallColX+m.hallColW {
-		m.hallScroll = clampInt(m.hallScroll+delta, 0, m.hallScrollMax)
+	if mouse.X >= m.directoryColX && mouse.X < m.directoryColX+m.directoryColW {
+		m.directoryScroll = clampInt(m.directoryScroll+delta, 0, m.directoryScrollMax)
 		m.invalidateRender()
 		return nil
 	}

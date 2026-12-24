@@ -24,7 +24,7 @@ type connection struct {
 	url  string   // browser URL; empty for agents (they focus their pane instead)
 }
 
-// questConnections lists a quest's connections in canonical order: NPCs
+// questConnections lists a quest's connections in canonical order: Party
 // (agents), Scrolls (Jira), Trails (PRs), Runes (flags).
 func (m *Model) questConnections(q *model.Quest) []connection {
 	var cs []connection
@@ -66,7 +66,7 @@ func (m *Model) openConnection(c connection) tea.Cmd {
 func connEmblem(kind linkKind) string {
 	switch kind {
 	case linkAgent:
-		return ui.GlyphConnNPC
+		return ui.GlyphConnParty
 	case linkJira:
 		return ui.GlyphConnScroll
 	case linkPR:
@@ -105,7 +105,7 @@ func (m *Model) connStatusStyle(c connection) lipgloss.Style {
 // A quest's "connections" are its links to other systems, each with a
 // gamified identity (name + emblem):
 //
-//	NPC     — a pinned Claude agent    (☗)
+//	party member     — a pinned Claude agent    (☗)
 //	Scrolls — a Jira spec              (§)
 //	Trails  — a GitHub pull request    (⎇)
 //	Runes   — a LaunchDarkly flag      (◈)
@@ -179,7 +179,7 @@ func (m *Model) runeConnStyle(key string) lipgloss.Style {
 	}
 }
 
-// agentConnStyle colors an NPC by its live herdr status.
+// agentConnStyle colors a party member by its live herdr status.
 func (m *Model) agentConnStyle(id string) lipgloss.Style {
 	switch m.agentState(id) {
 	case "blocked":
@@ -193,8 +193,17 @@ func (m *Model) agentConnStyle(id string) lipgloss.Style {
 	}
 }
 
+// connIconLead is the gap between a quest's title/progress and its emblem
+// cluster; connIconGap separates the emblems from one another. Nerd Font
+// emblems sit flush in their cells, so a single space reads as touching — two
+// gives them room to breathe.
+const (
+	connIconLead = "   "
+	connIconGap  = "  "
+)
+
 // connectionIcons is the compact string of status-colored emblems shown after
-// a quest's title in the list — one per connection (NPCs, Scrolls, Trails,
+// a quest's title in the list — one per connection (Party, Scrolls, Trails,
 // Runes, in that order). A vaulted quest's emblems are all muted (silent).
 func (m *Model) connectionIcons(q *model.Quest) string {
 	silent := m.isVaulted(q)
@@ -213,7 +222,7 @@ func (m *Model) connectionIcons(q *model.Quest) string {
 	// plus a muted "+k" overflow, so an agenda row never becomes a row of icons.
 	// The full set still shows in the Tavern and the detail view.
 	if m.wilds && len(icons) > 1 {
-		return "  " + icons[0] + ui.StyleMuted.Render(fmt.Sprintf(" +%d", len(icons)-1))
+		return connIconLead + icons[0] + ui.StyleMuted.Render(fmt.Sprintf(" +%d", len(icons)-1))
 	}
-	return "  " + strings.Join(icons, " ")
+	return connIconLead + strings.Join(icons, connIconGap)
 }

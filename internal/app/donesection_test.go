@@ -25,18 +25,18 @@ func headerBefore(rows []ui.Row, pred func(ui.Row) bool) string {
 	return "<not found>"
 }
 
-// A completed campaign lands under a "Done" group (not "Later") in the banner
+// A completed campaign lands under a "Done" group (not "Later") in the area
 // pane; an open one stays under "Later".
-func TestBannerPaneDoneCampaigns(t *testing.T) {
+func TestAreaPaneDoneCampaigns(t *testing.T) {
 	ui.Init(true)
 	now := time.Now()
 	m := &Model{
 		store: &store.Store{
-			Banners: []model.Banner{{ID: "b1", Name: "DUI"}},
+			Areas: []model.Area{{ID: "b1", Name: "DUI"}},
 			Projects: []model.Project{
-				{ID: "act", Name: "Active", BannerID: "b1"},
-				{ID: "open", Name: "Open", BannerID: "b1"},
-				{ID: "done", Name: "Done one", BannerID: "b1", CompletedAt: &now},
+				{ID: "act", Name: "Active", AreaID: "b1"},
+				{ID: "open", Name: "Open", AreaID: "b1"},
+				{ID: "done", Name: "Done one", AreaID: "b1", CompletedAt: &now},
 			},
 			Quests: []model.Quest{
 				{ID: "q", Title: "work", ProjectID: "act", Status: model.StatusActive}, // makes "act" active
@@ -46,7 +46,7 @@ func TestBannerPaneDoneCampaigns(t *testing.T) {
 		collapsedProjects: map[string]bool{},
 	}
 
-	rows := m.bannerPaneRows("b1")
+	rows := m.areaPaneRows("b1")
 	if got := headerBefore(rows, func(r ui.Row) bool { return r.Kind == ui.RowProject && r.ProjectID == "done" }); got != "Done" {
 		t.Errorf("a completed campaign should be under 'Done', got %q", got)
 	}

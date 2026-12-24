@@ -23,7 +23,7 @@ func TestSigilsHiddenGating(t *testing.T) {
 	if !m.sigilsHaveHidden(bare) {
 		t.Fatal("a quest with no connections has hidden (empty) sigils to reveal")
 	}
-	// Compact view: no empty section renders (only the toggle line + NPCs, which
+	// Compact view: no empty section renders (only the toggle line + Party, which
 	// always shows). No Scrolls/Runes/Tracks/Lookouts headers.
 	m.showHiddenSigils = false
 	compact := strings.Join(m.focusCodeLines(bare, 0, 0), "\n")

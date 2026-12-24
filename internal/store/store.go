@@ -13,10 +13,10 @@ import (
 // local JSON file. There is no DB at this scale — a personal todo list is a
 // few hundred quests at most, and a flat file stays human-readable.
 type Store struct {
-	// Banners are the Areas (persistent spheres) that group campaigns and hold
-	// loose ongoing quests. Absent in pre-Banner data — campaigns then load
-	// ungrouped (empty BannerID), and the user groups them later.
-	Banners  []model.Banner  `json:"banners,omitempty"`
+	// Areas are the Areas (persistent spheres) that group campaigns and hold
+	// loose ongoing quests. Absent in pre-Area data — campaigns then load
+	// ungrouped (empty AreaID), and the user groups them later.
+	Areas    []model.Area    `json:"banners,omitempty"`
 	Projects []model.Project `json:"projects"`
 	Quests   []model.Quest   `json:"quests"`
 	// WildsOrder is the user's manual ordering of quests in the Wilds view, by

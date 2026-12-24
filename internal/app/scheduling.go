@@ -133,24 +133,12 @@ func (m *Model) applySchedule(questID, optID string) tea.Cmd {
 	return m.showClipboardToastText(scheduleSummary(q, now))
 }
 
-// recycleRite advances a rite to its next occurrence instead of finishing it:
-// its muster rolls forward (from the later of today and its current muster, so
-// an overdue rite doesn't try to catch up), it returns to open — leaving Camp
-// until that day — and never lands in the done/Vault state. Returns false for a
-// non-rite, so the caller completes it normally. Does not save; the caller does.
+// recycleRite advances a rite to its next occurrence instead of finishing it
+// (see model.Quest.RecycleRite): it returns to open, leaving Camp until its next
+// muster. Returns false for a non-rite, so the caller completes it normally.
+// Does not save; the caller does.
 func recycleRite(q *model.Quest) bool {
-	if !q.IsRite() {
-		return false
-	}
-	base := model.DateOnly(time.Now())
-	if q.Muster != nil && model.DateOnly(*q.Muster).After(base) {
-		base = model.DateOnly(*q.Muster)
-	}
-	next := q.Recurrence.Next(base)
-	q.Muster = &next
-	q.Status = model.StatusOpen
-	q.CompletedAt = nil
-	return true
+	return q.RecycleRite(time.Now())
 }
 
 // firstMuster is the first occurrence of a rite on or after `today`. A daily or

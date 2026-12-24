@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -18,6 +19,7 @@ import (
 	"github.com/mawolkmer-dandy/quests-tui/internal/lab"
 	"github.com/mawolkmer-dandy/quests-tui/internal/model"
 	"github.com/mawolkmer-dandy/quests-tui/internal/quickadd"
+	"github.com/mawolkmer-dandy/quests-tui/internal/remote"
 	"github.com/mawolkmer-dandy/quests-tui/internal/store"
 	"github.com/mawolkmer-dandy/quests-tui/internal/thingsimport"
 	"github.com/mawolkmer-dandy/quests-tui/internal/ui"
@@ -37,6 +39,9 @@ func main() {
 			return
 		case "campaigns":
 			runCampaigns(os.Args[2:])
+			return
+		case "remote":
+			runRemote(os.Args[2:])
 			return
 		}
 	}
@@ -153,6 +158,13 @@ func main() {
 	if n := quickadd.Drain(dir, s); n > 0 {
 		if err := store.Save(dataPath, s); err != nil {
 			fmt.Fprintln(os.Stderr, "quests: failed to save quick-added tasks:", err)
+		}
+	}
+	// Apply objective check-offs other programs queued meanwhile (open requests
+	// are moot at launch).
+	if res := remote.Drain(dir, s); res.Changed {
+		if err := store.Save(dataPath, s); err != nil {
+			fmt.Fprintln(os.Stderr, "quests: failed to save remote changes:", err)
 		}
 	}
 
@@ -283,6 +295,328 @@ func runAdd(args []string) {
 		fatal(err)
 	}
 	fmt.Printf("quests: captured %q → %s\n", title, target)
+}
+
+// remoteUsage is the `quests remote` synopsis, printed on any usage error.
+const remoteUsage = `usage:
+  quests remote objective <questId> <lineId> --done|--undone
+  quests remote open <questId>
+  quests remote prs <questId> <owner/repo#N> [<owner/repo#N>...]
+  quests remote add-objective <questId> [--heading <headingLineId|heading text>] <text...>   (prints the new line id)
+  quests remote edit-line <questId> <lineId> <text...>
+  quests remote remove-line <questId> <lineId>
+  quests remote rename <questId> <title...>
+  quests remote status <questId> open|active|done|canceled
+  quests remote new [--campaign <id|name>] [--main|--side] <title...>   (prints the new quest id)
+  quests remote type <questId> main|side
+  quests remote campaign <questId> <id|name> | --area <areaId> | --board
+  quests remote body <questId> < lines.json   ([{"id"?, "text", "indent"?}], raw text with "- "/"# " markers; a line without an id gets a new one; Jira, PR and dashboard URLs are captured as links)
+  quests remote priority <questId> none|low|medium|high
+  quests remote vault <questId> --on|--off
+  quests remote schedule <questId> today|tomorrow|nextmon|week|daily|weekdays|weekly|biweekly|clear
+  quests remote delete <questId>
+  quests remote new-campaign [--area <areaId>] <name...>   (prints the new campaign id)
+  quests remote rename-campaign <campaignId> <name...>
+  quests remote campaign-area <campaignId> <areaId>|--none
+  quests remote delete-campaign <campaignId> [--with-quests]   (its quests stay in its area otherwise)
+  quests remote new-area <name...>   (prints the new area id)
+  quests remote rename-area <areaId> <name...>
+  quests remote delete-area <areaId>   (its campaigns and quests stay, ungrouped)
+  quests remote move quest|campaign|area <id> [<beforeId>]   (last when no beforeId)
+  quests remote flags <questId> <flagKey> [<flagKey>...]
+  quests remote unlink <questId> jira|pr|flag|dashboard|event <link>
+Put -- before text that starts with "-".`
+
+// runRemote queues a command for the app (see internal/remote): it never
+// writes data.json itself, so it's safe while the app is running. Commands that
+// create something (add-objective, new) pick the new id here and print it, so
+// the caller can address it right away (the spool applies commands in order).
+func runRemote(args []string) {
+	if len(args) == 0 {
+		fatalf("remote: %s", remoteUsage)
+	}
+	usageErr := func() { fatalf("remote: %s", remoteUsage) }
+	c := remote.Command{ID: store.NewID(), Op: args[0], CreatedAt: time.Now()}
+	printID := ""
+	switch c.Op {
+	case remote.OpObjective:
+		fs := flag.NewFlagSet("remote objective", flag.ExitOnError)
+		done := fs.Bool("done", false, "mark the objective done")
+		undone := fs.Bool("undone", false, "mark the objective not done")
+		ids := parseInterleaved(fs, args[1:])
+		if *done == *undone || len(ids) != 2 {
+			usageErr()
+		}
+		c.QuestID, c.LineID, c.Done = ids[0], ids[1], *done
+	case remote.OpOpen:
+		if len(args) != 2 {
+			usageErr()
+		}
+		c.QuestID = args[1]
+	case remote.OpPRs:
+		if len(args) < 3 {
+			usageErr()
+		}
+		for _, ref := range args[2:] {
+			if _, ok := model.ParsePRRef(ref); !ok {
+				fatalf("remote: invalid pull request %q (want owner/repo#N)\n%s", ref, remoteUsage)
+			}
+		}
+		c.QuestID, c.PRs = args[1], args[2:]
+	case remote.OpAddObjective:
+		fs := flag.NewFlagSet("remote add-objective", flag.ExitOnError)
+		heading := fs.String("heading", "", "add under this heading (its line id, or its text); default: the end of the body")
+		pos := parseInterleaved(fs, args[1:])
+		if len(pos) < 2 {
+			usageErr()
+		}
+		c.QuestID, c.Text, c.Heading = pos[0], joinText(pos[1:]), strings.TrimSpace(*heading)
+		c.LineID, printID = c.ID, c.ID
+	case remote.OpEditLine:
+		pos := parseInterleaved(flag.NewFlagSet("remote edit-line", flag.ExitOnError), args[1:])
+		if len(pos) < 3 {
+			usageErr()
+		}
+		c.QuestID, c.LineID, c.Text = pos[0], pos[1], joinText(pos[2:])
+	case remote.OpRemoveLine:
+		if len(args) != 3 {
+			usageErr()
+		}
+		c.QuestID, c.LineID = args[1], args[2]
+	case remote.OpRename:
+		pos := parseInterleaved(flag.NewFlagSet("remote rename", flag.ExitOnError), args[1:])
+		if len(pos) < 2 {
+			usageErr()
+		}
+		c.QuestID, c.Title = pos[0], joinText(pos[1:])
+	case remote.OpStatus:
+		if len(args) != 3 {
+			usageErr()
+		}
+		c.QuestID, c.Status = args[1], strings.ToLower(strings.TrimSpace(args[2]))
+	case remote.OpNew:
+		fs := flag.NewFlagSet("remote new", flag.ExitOnError)
+		campaign := fs.String("campaign", "", "campaign to file under (its id, or its name: case-insensitive, unique substring); default: the Questboard")
+		asMain := fs.Bool("main", false, "make it a main quest")
+		asSide := fs.Bool("side", false, "make it a side quest (the default)")
+		pos := parseInterleaved(fs, args[1:])
+		if len(pos) == 0 {
+			usageErr()
+		}
+		if *asMain && *asSide {
+			fatalf("remote: --main and --side are mutually exclusive")
+		}
+		c.Title, c.Type = joinText(pos), string(model.QuestTypeSide)
+		if *asMain {
+			c.Type = string(model.QuestTypeMain)
+		}
+		if strings.TrimSpace(*campaign) != "" {
+			p, err := resolveCampaignRef(*campaign)
+			if err != nil {
+				fatalf("remote: %v", err)
+			}
+			c.ProjectID = p.ID
+		}
+		c.QuestID, printID = c.ID, c.ID
+	case remote.OpType:
+		if len(args) != 3 {
+			usageErr()
+		}
+		c.QuestID, c.Type = args[1], strings.ToLower(strings.TrimSpace(args[2]))
+	case remote.OpCampaign:
+		fs := flag.NewFlagSet("remote campaign", flag.ExitOnError)
+		board := fs.Bool("board", false, "file it on the Questboard")
+		area := fs.String("area", "", "file it loose under this area")
+		pos := parseInterleaved(fs, args[1:])
+		if len(pos) < 1 || (len(pos) > 1) == (*board || *area != "") {
+			usageErr()
+		}
+		c.QuestID, c.Board, c.AreaID = pos[0], *board, *area
+		if len(pos) > 1 {
+			p, err := resolveCampaignRef(joinText(pos[1:]))
+			if err != nil {
+				fatalf("remote: %v", err)
+			}
+			c.ProjectID = p.ID
+		}
+	case remote.OpBody:
+		if len(args) != 2 {
+			usageErr()
+		}
+		c.QuestID = args[1]
+		if err := json.NewDecoder(os.Stdin).Decode(&c.Lines); err != nil {
+			fatalf("remote: body: reading lines from stdin: %v", err)
+		}
+		for i := range c.Lines {
+			if c.Lines[i].ID == "" {
+				c.Lines[i].ID = store.NewID()
+			}
+		}
+	case remote.OpPriority:
+		if len(args) != 3 {
+			usageErr()
+		}
+		c.QuestID, c.Priority = args[1], strings.ToLower(strings.TrimSpace(args[2]))
+	case remote.OpVault:
+		fs := flag.NewFlagSet("remote vault", flag.ExitOnError)
+		on := fs.Bool("on", false, "move it into the Vault")
+		off := fs.Bool("off", false, "bring it back out of the Vault")
+		pos := parseInterleaved(fs, args[1:])
+		if *on == *off || len(pos) != 1 {
+			usageErr()
+		}
+		c.QuestID, c.Vaulted = pos[0], *on
+	case remote.OpSchedule:
+		if len(args) != 3 {
+			usageErr()
+		}
+		muster, rec, ok := remote.Schedule(strings.ToLower(strings.TrimSpace(args[2])), time.Now())
+		if !ok {
+			fatalf("remote: invalid schedule %q (want one of %s)", args[2], strings.Join(remote.ScheduleNames, ", "))
+		}
+		c.QuestID, c.Muster, c.Recurrence = args[1], muster, rec
+	case remote.OpDelete:
+		if len(args) != 2 {
+			usageErr()
+		}
+		c.QuestID = args[1]
+	case remote.OpNewCampaign:
+		fs := flag.NewFlagSet("remote new-campaign", flag.ExitOnError)
+		area := fs.String("area", "", "put it in this area")
+		pos := parseInterleaved(fs, args[1:])
+		if len(pos) == 0 {
+			usageErr()
+		}
+		c.Title, c.AreaID = joinText(pos), *area
+		c.ProjectID, printID = c.ID, c.ID
+	case remote.OpRenameCampaign, remote.OpRenameArea:
+		if len(args) < 3 {
+			usageErr()
+		}
+		c.Title = joinText(afterDashes(args[2:]))
+		if c.Op == remote.OpRenameArea {
+			c.AreaID = args[1]
+		} else {
+			c.ProjectID = args[1]
+		}
+	case remote.OpDeleteCampaign:
+		fs := flag.NewFlagSet("remote delete-campaign", flag.ExitOnError)
+		withQuests := fs.Bool("with-quests", false, "delete its quests too")
+		pos := parseInterleaved(fs, args[1:])
+		if len(pos) != 1 {
+			usageErr()
+		}
+		c.ProjectID, c.WithQuests = pos[0], *withQuests
+	case remote.OpNewArea:
+		if len(args) < 2 {
+			usageErr()
+		}
+		c.Title = joinText(afterDashes(args[1:]))
+		c.AreaID, printID = c.ID, c.ID
+	case remote.OpCampaignArea:
+		if len(args) != 3 {
+			usageErr()
+		}
+		c.ProjectID = args[1]
+		if args[2] != "--none" {
+			c.AreaID = args[2]
+		}
+	case remote.OpDeleteArea:
+		if len(args) != 2 {
+			usageErr()
+		}
+		c.AreaID = args[1]
+	case remote.OpMove:
+		if len(args) != 3 && len(args) != 4 {
+			usageErr()
+		}
+		c.Kind, c.ItemID = args[1], args[2]
+		if len(args) == 4 {
+			c.BeforeID = args[3]
+		}
+	case remote.OpFlags:
+		if len(args) < 3 {
+			usageErr()
+		}
+		c.QuestID, c.Values = args[1], args[2:]
+	case remote.OpUnlink:
+		if len(args) != 4 {
+			usageErr()
+		}
+		c.QuestID, c.Kind, c.Values = args[1], args[2], args[3:]
+	default:
+		fatalf("remote: unknown command %q\n%s", c.Op, remoteUsage)
+	}
+	if err := c.Validate(); err != nil {
+		fatalf("remote: %v", err)
+	}
+	dir, err := store.DefaultDir()
+	if err != nil {
+		fatal(err)
+	}
+	if err := remote.Enqueue(dir, c); err != nil {
+		fatal(err)
+	}
+	if printID != "" {
+		fmt.Println(printID)
+	}
+}
+
+// parseInterleaved parses fs's flags wherever they appear among args and
+// returns the positionals in order; everything after a "--" is positional.
+func parseInterleaved(fs *flag.FlagSet, args []string) []string {
+	var tail []string
+	for i, a := range args {
+		if a == "--" {
+			args, tail = args[:i], args[i+1:]
+			break
+		}
+	}
+	var pos []string
+	for len(args) > 0 {
+		_ = fs.Parse(args)
+		if fs.NArg() == 0 {
+			break
+		}
+		pos = append(pos, fs.Arg(0))
+		args = fs.Args()[1:]
+	}
+	return append(pos, tail...)
+}
+
+// joinText joins positional words into one line of text, so both
+// `edit-line q l "new text"` and `edit-line q l new text` work.
+func afterDashes(words []string) []string {
+	if len(words) > 0 && words[0] == "--" {
+		return words[1:]
+	}
+	return words
+}
+
+func joinText(words []string) string {
+	return strings.TrimSpace(strings.Join(words, " "))
+}
+
+// resolveCampaignRef finds a non-archived campaign by exact id, else by name
+// (see resolveCampaign), reading data.json without writing it.
+func resolveCampaignRef(ref string) (*model.Project, error) {
+	dir, err := store.DefaultDir()
+	if err != nil {
+		return nil, err
+	}
+	s, err := store.Load(filepath.Join(dir, "data.json"))
+	if err != nil {
+		return nil, err
+	}
+	for i := range s.Projects {
+		if p := &s.Projects[i]; p.ID == strings.TrimSpace(ref) && !p.Archived {
+			return p, nil
+		}
+	}
+	if id := strings.TrimSpace(ref); remote.PendingCampaign(dir, id) {
+		return &model.Project{ID: id}, nil
+	}
+	return resolveCampaign(s, ref)
 }
 
 // runCampaigns prints one active campaign name per line — the list a picker

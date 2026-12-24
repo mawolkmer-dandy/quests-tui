@@ -15,15 +15,15 @@ func delModel(t *testing.T) *Model {
 	ui.Init(true)
 	return &Model{
 		store: &store.Store{
-			Banners: []model.Banner{{ID: "b1", Name: "Platform"}},
+			Areas: []model.Area{{ID: "b1", Name: "Platform"}},
 			Projects: []model.Project{
-				{ID: "c1", Name: "Migrate", BannerID: "b1"},
+				{ID: "c1", Name: "Migrate", AreaID: "b1"},
 				{ID: "c2", Name: "Solo"},
 			},
 			Quests: []model.Quest{
-				{ID: "q1", Title: "Fix", ProjectID: "c1", BannerID: "b1"},
-				{ID: "q2", Title: "Add", ProjectID: "c1", BannerID: "b1"},
-				{ID: "lq1", Title: "loose", BannerID: "b1"},
+				{ID: "q1", Title: "Fix", ProjectID: "c1", AreaID: "b1"},
+				{ID: "q2", Title: "Add", ProjectID: "c1", AreaID: "b1"},
+				{ID: "lq1", Title: "loose", AreaID: "b1"},
 			},
 		},
 		path:              filepath.Join(t.TempDir(), "data.json"),
@@ -35,7 +35,7 @@ func delModel(t *testing.T) *Model {
 }
 
 // The one dialog carries entity-specific copy and live counts, and always opens
-// with Cancel focused so deleting takes a deliberate move.
+// with the Delete button focused.
 func TestDeleteModalCopyPerEntity(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -44,8 +44,8 @@ func TestDeleteModalCopyPerEntity(t *testing.T) {
 		wantBody  string
 		wantVerb  string
 	}{
-		{"banner", cursorTarget{kind: ui.RowBanner, bannerID: "b1"},
-			`Delete banner "Platform"?`, "Its 2 items will move to Unassigned — not deleted.", "Delete"}, // c1 + lq1
+		{"area", cursorTarget{kind: ui.RowArea, areaID: "b1"},
+			`Delete area "Platform"?`, "Its 2 items will move to Unassigned — not deleted.", "Delete"}, // c1 + lq1
 		{"campaign", cursorTarget{kind: ui.RowProject, projectID: "c1"},
 			`Delete campaign "Migrate"?`, "It contains 2 quests that will be deleted too.", "Delete"},
 		{"empty-campaign", cursorTarget{kind: ui.RowProject, projectID: "c2"},
@@ -69,8 +69,8 @@ func TestDeleteModalCopyPerEntity(t *testing.T) {
 				t.Fatalf("copy mismatch:\n got  title=%q body=%q verb=%q\n want title=%q body=%q verb=%q",
 					mod.Title, mod.Body, mod.DeleteVerb, tc.wantTitle, tc.wantBody, tc.wantVerb)
 			}
-			if mod.DeleteFocus != 1 {
-				t.Fatalf("dialog should open focused on the delete button, got focus %d", mod.DeleteFocus)
+			if btns := mod.confirmBtns(); btns[mod.DeleteFocus].act != actDelete {
+				t.Fatalf("dialog should open focused on the Delete button, got focus %d (%+v)", mod.DeleteFocus, btns)
 			}
 		})
 	}

@@ -22,7 +22,7 @@ func TestCampaignNoteSelectionSpansLines(t *testing.T) {
 		path:              filepath.Join(t.TempDir(), "data.json"),
 		collapsedProjects: map[string]bool{},
 	}
-	m.hallCursor = cursorTarget{kind: ui.RowProject, projectID: "c1"}
+	m.directoryCursor = cursorTarget{kind: ui.RowProject, projectID: "c1"}
 	m.enterCampaignNotes(ui.Row{Kind: ui.RowBodyLine, ProjectID: "c1", BodyLineID: "n1"})
 	m.cursor = cursorTarget{kind: ui.RowBodyLine, projectID: "c1", bodyLineID: "n1"}
 

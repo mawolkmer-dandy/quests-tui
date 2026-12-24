@@ -259,7 +259,7 @@ func (m *Model) dissolveLines() []string {
 func (m *Model) revealLines() []string {
 	all := m.currentRowLines()
 	if m.transAbsolute {
-		all = m.currentBodyAbsolute() // the arriving view's margin-baked body (Tavern hall+pane, or Camp)
+		all = m.currentBodyAbsolute() // the arriving view's margin-baked body (Tavern directory+pane, or Camp)
 	}
 	if len(all) == 0 {
 		return nil
@@ -607,13 +607,7 @@ func (m *Model) renderTavernOpenFrame(openness float64) string {
 	}
 	footer := indentLines(m.statusBar(contentW), margin)
 
-	const bodyGap, footerGap = 3, 2
-	comfy := clampInt(m.height/8, 2, 4)
-	chrome := len(header) + bodyGap + footerGap + lipgloss.Height(footer)
-	colBodyH := m.height - chrome - 2*comfy
-	if colBodyH < 1 {
-		colBodyH = 1
-	}
+	comfy, bodyGap, footerGap, colBodyH := m.tavernBodyMetrics(len(header), lipgloss.Height(footer))
 
 	// The collapsed header sits where the centered pause leaves it; the open header
 	// pins at comfy (the resting Tavern's top pad). Glide between the two so the

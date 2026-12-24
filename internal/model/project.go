@@ -19,8 +19,8 @@ type Project struct {
 	// (it doesn't reorder campaigns). Cycled with the priority key.
 	Priority Priority `json:"priority,omitempty"`
 
-	// BannerID is the Banner (Area) this campaign belongs to; "" = ungrouped.
-	BannerID string `json:"bannerId,omitempty"`
+	// AreaID is the Area this campaign belongs to; "" = ungrouped.
+	AreaID string `json:"bannerId,omitempty"`
 	// CompletedAt marks a finished campaign; drives its move to the Vault and
 	// distinguishes a done project from an ongoing one. Nil = still in progress.
 	CompletedAt *time.Time `json:"completedAt,omitempty"`

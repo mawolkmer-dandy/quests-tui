@@ -13,7 +13,7 @@ import (
 	"github.com/mawolkmer-dandy/quests-tui/internal/ui"
 )
 
-// triageModel: two campaigns (p1 under banner b1 with a recent active quest, p2
+// triageModel: two campaigns (p1 under area b1 with a recent active quest, p2
 // ungrouped and untouched) plus two untriaged Questboard quests.
 func triageModel(t *testing.T) *Model {
 	ui.Init(true)
@@ -21,8 +21,8 @@ func triageModel(t *testing.T) *Model {
 	recent := time.Date(2026, 9, 3, 9, 0, 0, 0, time.UTC)
 	m := &Model{
 		store: &store.Store{
-			Banners:  []model.Banner{{ID: "b1", Name: "Platform"}},
-			Projects: []model.Project{{ID: "p1", Name: "Migrate", BannerID: "b1"}, {ID: "p2", Name: "Ops"}},
+			Areas:    []model.Area{{ID: "b1", Name: "Platform"}},
+			Projects: []model.Project{{ID: "p1", Name: "Migrate", AreaID: "b1"}, {ID: "p2", Name: "Ops"}},
 			Quests: []model.Quest{
 				{ID: "pa", Title: "existing", ProjectID: "p1", Status: model.StatusActive, UpdatedAt: recent},
 				{ID: "qb1", Title: "Triage me", UpdatedAt: old},
@@ -51,8 +51,8 @@ func pickerIndexFor(mod *Modal, id string) int {
 }
 
 // Ctrl+O files a Questboard quest into a campaign as OPEN, inheriting the
-// campaign's banner and leaving its status untouched.
-func TestTriageFileOpenInheritsBanner(t *testing.T) {
+// campaign's area and leaving its status untouched.
+func TestTriageFileOpenInheritsArea(t *testing.T) {
 	m := triageModel(t)
 	m.setCursor(ui.Row{Kind: ui.RowQuest, QuestID: "qb1"})
 	m.openProjectPicker()
@@ -67,8 +67,8 @@ func TestTriageFileOpenInheritsBanner(t *testing.T) {
 	if q.ProjectID != "p1" {
 		t.Fatalf("quest should be filed to p1, got %q", q.ProjectID)
 	}
-	if q.BannerID != "b1" {
-		t.Fatalf("filing should inherit the campaign's banner b1, got %q", q.BannerID)
+	if q.AreaID != "b1" {
+		t.Fatalf("filing should inherit the campaign's area b1, got %q", q.AreaID)
 	}
 	if q.Status != model.StatusOpen {
 		t.Fatalf("Ctrl+O files as open, got status %q", q.Status)
@@ -89,8 +89,8 @@ func TestTriageTakeUpMakesActive(t *testing.T) {
 	m.updateModal(tea.KeyPressMsg{Code: tea.KeyEnter})
 
 	q := m.findQuest("qb1")
-	if q.ProjectID != "p1" || q.BannerID != "b1" {
-		t.Fatalf("take-up should file + inherit banner, got project=%q banner=%q", q.ProjectID, q.BannerID)
+	if q.ProjectID != "p1" || q.AreaID != "b1" {
+		t.Fatalf("take-up should file + inherit area, got project=%q area=%q", q.ProjectID, q.AreaID)
 	}
 	if q.Status != model.StatusActive {
 		t.Fatalf("take-up should mark the quest active, got %q", q.Status)

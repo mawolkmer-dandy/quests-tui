@@ -9,33 +9,33 @@ import (
 	"github.com/mawolkmer-dandy/quests-tui/internal/ui"
 )
 
-// Deleting a banner ungroups its campaigns and loose quests (their work
+// Deleting an area ungroups its campaigns and loose quests (their work
 // survives — campaigns to Unassigned, loose quests to the Questboard) rather
 // than deleting them, and reports how many moved.
-func TestDeleteBannerUngroupsContents(t *testing.T) {
+func TestDeleteAreaUngroupsContents(t *testing.T) {
 	ui.Init(true)
 	m := &Model{
 		store: &store.Store{
-			Banners: []model.Banner{{ID: "b1", Name: "Platform"}, {ID: "b2", Name: "Home"}},
+			Areas: []model.Area{{ID: "b1", Name: "Platform"}, {ID: "b2", Name: "Home"}},
 			Projects: []model.Project{
-				{ID: "c1", Name: "Migrate", BannerID: "b1"},
-				{ID: "c2", Name: "Other", BannerID: "b1"},
-				{ID: "c3", Name: "Elsewhere", BannerID: "b2"},
+				{ID: "c1", Name: "Migrate", AreaID: "b1"},
+				{ID: "c2", Name: "Other", AreaID: "b1"},
+				{ID: "c3", Name: "Elsewhere", AreaID: "b2"},
 			},
 			Quests: []model.Quest{
-				{ID: "lq1", Title: "loose", BannerID: "b1"},       // loose under b1
+				{ID: "lq1", Title: "loose", AreaID: "b1"},         // loose under b1
 				{ID: "q1", Title: "in campaign", ProjectID: "c1"}, // inside a b1 campaign
 			},
 		},
 		path: filepath.Join(t.TempDir(), "data.json"),
 	}
 
-	n := m.deleteBannerByID("b1")
+	n := m.deleteAreaByID("b1")
 	if n != 3 { // c1, c2, lq1
 		t.Fatalf("ungrouped count = %d, want 3 (c1, c2, lq1)", n)
 	}
-	if len(m.store.Banners) != 1 || m.store.Banners[0].ID != "b2" {
-		t.Fatalf("only b2 should remain: %+v", m.store.Banners)
+	if len(m.store.Areas) != 1 || m.store.Areas[0].ID != "b2" {
+		t.Fatalf("only b2 should remain: %+v", m.store.Areas)
 	}
 	// Campaigns + quests survive; b1's are ungrouped, b2's untouched.
 	if len(m.store.Projects) != 3 || len(m.store.Quests) != 2 {
@@ -43,7 +43,7 @@ func TestDeleteBannerUngroupsContents(t *testing.T) {
 	}
 	byID := map[string]string{}
 	for _, p := range m.store.Projects {
-		byID[p.ID] = p.BannerID
+		byID[p.ID] = p.AreaID
 	}
 	if byID["c1"] != "" || byID["c2"] != "" {
 		t.Fatalf("b1 campaigns should be ungrouped: c1=%q c2=%q", byID["c1"], byID["c2"])
@@ -52,8 +52,8 @@ func TestDeleteBannerUngroupsContents(t *testing.T) {
 		t.Fatalf("b2's campaign must be untouched, got %q", byID["c3"])
 	}
 	for _, q := range m.store.Quests {
-		if q.ID == "lq1" && q.BannerID != "" {
-			t.Fatalf("loose quest should be ungrouped, got banner %q", q.BannerID)
+		if q.ID == "lq1" && q.AreaID != "" {
+			t.Fatalf("loose quest should be ungrouped, got area %q", q.AreaID)
 		}
 	}
 }

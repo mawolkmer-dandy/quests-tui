@@ -27,7 +27,7 @@ const (
 	ModalHelp
 	ModalDetailHelp
 	// ModalConfirmDelete is the shared "are you sure?" dialog for every
-	// destructive action (banner / campaign / quest / rune / lookout / track),
+	// destructive action (area / campaign / quest / rune / lookout / track),
 	// so confirmation looks and behaves identically everywhere. See openDeleteModal.
 	ModalConfirmDelete
 	// ModalSchedulePicker sets a quest's muster (its "when" date) or turns it into
@@ -138,11 +138,11 @@ type Modal struct {
 	// ModalProjectPicker
 	TargetQuestID string
 	// TargetProjectID: when set, the picker (same ModalProjectPicker machinery)
-	// acts on this campaign — assigning its Banner, or (with SagaLink) its next
+	// acts on this campaign — assigning its Area, or (with SagaLink) its next
 	// saga chapter — instead of moving a quest to a campaign.
 	TargetProjectID string
 	// SagaLink marks a TargetProjectID picker as choosing the next saga chapter
-	// (sets NextID) rather than a Banner.
+	// (sets NextID) rather than an Area.
 	SagaLink     bool
 	PickerItems  []pickerItem
 	PickerIndex  int
@@ -152,7 +152,7 @@ type Modal struct {
 	// takes it up (Status → active) so it lands in Camp. Ctrl+O leaves it open.
 	TakeUp bool
 	// Jump marks the Ctrl+F Search picker: its items are navigation targets
-	// (rooms / banners / campaigns / quests), and selecting one navigates there
+	// (rooms / areas / campaigns / quests), and selecting one navigates there
 	// (see updateModal's enter) rather than moving a quest.
 	Jump bool
 
@@ -160,13 +160,42 @@ type Modal struct {
 	Section string
 
 	// ModalConfirmDelete: what's being deleted (DeleteTarget), the dialog's
-	// pre-computed copy (Title / Body / the confirm button's verb), and which
-	// button is focused (0 = Cancel, the safe default; 1 = the delete button).
+	// pre-computed copy (Title / Body / the confirm button's verb), whether it
+	// also offers "Cancel quest" (keep the quest, mark it canceled — only for a
+	// quest target), and which button (index into confirmBtns) is focused.
 	DeleteTarget cursorTarget
 	Title        string
 	Body         string
 	DeleteVerb   string
+	OfferCancel  bool
 	DeleteFocus  int
+}
+
+// confirmAct is what a confirm-dialog button does when activated.
+type confirmAct int
+
+const (
+	actDismiss     confirmAct = iota // close the dialog, change nothing
+	actCancelQuest                   // keep the quest but mark it canceled
+	actDelete                        // perform the destructive delete
+)
+
+// confirmBtn is one button in the confirm-delete dialog.
+type confirmBtn struct {
+	label string
+	act   confirmAct
+}
+
+// confirmBtns is the ordered button row for the dialog: a plain Cancel/Delete
+// pair, or — for a quest — Keep / Cancel quest / Delete, so the moment you'd
+// have deleted a quest you can instead withdraw it and keep its notes. "Keep"
+// (not "Cancel") names the dismiss button there so it never clashes with the
+// "Cancel quest" action.
+func (mod *Modal) confirmBtns() []confirmBtn {
+	if mod.OfferCancel {
+		return []confirmBtn{{"Keep", actDismiss}, {"Cancel quest", actCancelQuest}, {mod.DeleteVerb, actDelete}}
+	}
+	return []confirmBtn{{"Cancel", actDismiss}, {mod.DeleteVerb, actDelete}}
 }
 
 // sectionRows is the navigable row list for a section's focused page: the
@@ -277,16 +306,16 @@ func (m *Model) openQuestDetail(q *model.Quest) {
 	m.seedBody(ownerQuest, q.ID)
 }
 
-// bannerMoveTarget prefixes a picker item's ID when the target is an area
-// (Banner), not a campaign — selecting it makes the quest a loose quest under
-// that area. The \x00 keeps it from colliding with any real campaign/banner ID.
-const bannerMoveTarget = "\x00move-banner:"
+// areaMoveTarget prefixes a picker item's ID when the target is an area
+// (Area), not a campaign — selecting it makes the quest a loose quest under
+// that area. The \x00 keeps it from colliding with any real campaign/area ID.
+const areaMoveTarget = "\x00move-banner:"
 
 // projectPickerModal is the triage / move picker. Campaigns come first, ordered
 // recents-first (most recently touched at the top — where you're most likely to
 // file next) each annotated with its active-quest count; then the areas (Errands
-// + banners), where the quest lands as loose area work. currentID (a campaign ID,
-// a bannerMoveTarget sentinel, or "") is pre-selected. takeUp marks the Ctrl+A
+// + areas), where the quest lands as loose area work. currentID (a campaign ID,
+// a areaMoveTarget sentinel, or "") is pre-selected. takeUp marks the Ctrl+A
 // "take it up now" variant (files as active); Ctrl+O files as open. Archived
 // campaigns (in the Vault) aren't filing targets.
 func projectPickerModal(s *store.Store, questID, currentID string, takeUp bool) *Modal {
@@ -313,16 +342,16 @@ func projectPickerModal(s *store.Store, questID, currentID string, takeUp bool) 
 			idx = len(items) - 1
 		}
 	}
-	// Areas — move the quest under a banner (or Errands) as loose area work.
-	addArea := func(bannerID, name string) {
-		it := pickerItem{ID: bannerMoveTarget + bannerID, Label: name, Hint: "area"}
+	// Areas — move the quest under an area (or Errands) as loose area work.
+	addArea := func(areaID, name string) {
+		it := pickerItem{ID: areaMoveTarget + areaID, Label: name, Hint: "area"}
 		items = append(items, it)
 		if it.ID == currentID {
 			idx = len(items) - 1
 		}
 	}
-	addArea(errandsBanner, errandsLabel)
-	for _, b := range s.Banners {
+	addArea(errandsArea, errandsLabel)
+	for _, b := range s.Areas {
 		addArea(b.ID, b.Name)
 	}
 	return &Modal{Kind: ModalProjectPicker, TargetQuestID: questID, PickerItems: items, PickerIndex: idx, TakeUp: takeUp}
@@ -330,14 +359,14 @@ func projectPickerModal(s *store.Store, questID, currentID string, takeUp bool) 
 
 // moveTargetName is the display name of a move-picker selection, for the toast:
 // a campaign name (or "the Questboard" for ""), or an area name for a
-// bannerMoveTarget sentinel.
+// areaMoveTarget sentinel.
 func (m *Model) moveTargetName(sel string) string {
-	if strings.HasPrefix(sel, bannerMoveTarget) {
-		bannerID := strings.TrimPrefix(sel, bannerMoveTarget)
-		if bannerID == errandsBanner {
+	if strings.HasPrefix(sel, areaMoveTarget) {
+		areaID := strings.TrimPrefix(sel, areaMoveTarget)
+		if areaID == errandsArea {
 			return errandsLabel
 		}
-		if b := m.findBanner(bannerID); b != nil {
+		if b := m.findArea(areaID); b != nil {
 			return b.Name
 		}
 		return "the area"
@@ -366,15 +395,15 @@ func projectRecencyAndActive(s *store.Store) (recency map[string]time.Time, acti
 	return recency, active
 }
 
-// bannerPickerModal reuses the ModalProjectPicker machinery to assign a Banner
-// (Area) to a campaign: the items are the banners (plus "— no banner —"), and
-// TargetProjectID marks it as a banner assignment (see updateModal's enter).
-func bannerPickerModal(s *store.Store, projectID, currentBannerID string) *Modal {
-	items := []pickerItem{{ID: "", Label: "— no banner —"}}
+// areaPickerModal reuses the ModalProjectPicker machinery to assign an Area
+// (Area) to a campaign: the items are the areas (plus "— no area —"), and
+// TargetProjectID marks it as an area assignment (see updateModal's enter).
+func areaPickerModal(s *store.Store, projectID, currentAreaID string) *Modal {
+	items := []pickerItem{{ID: "", Label: "— no area —"}}
 	idx := 0
-	for _, b := range s.Banners {
+	for _, b := range s.Areas {
 		items = append(items, pickerItem{ID: b.ID, Label: b.Name})
-		if b.ID == currentBannerID {
+		if b.ID == currentAreaID {
 			idx = len(items) - 1
 		}
 	}
@@ -425,23 +454,23 @@ func fileToastText(takeUp bool, name string) string {
 	return "filed to " + name
 }
 
-// searchModal is the unified fuzzy finder (Ctrl+F): rooms, banners, campaigns,
-// AND individual quests, all in one list. Selecting a room/banner/campaign
-// navigates the hall there; selecting a quest lands on it in its pane. It
+// searchModal is the unified fuzzy finder (Ctrl+F): rooms, areas, campaigns,
+// AND individual quests, all in one list. Selecting a room/area/campaign
+// navigates the directory there; selecting a quest lands on it in its pane. It
 // replaces both the old jump modal and the inline search bar.
 func searchModal(s *store.Store) *Modal {
 	items := []pickerItem{
 		{ID: "section:inbox", Label: "Questboard"},
 		{ID: "section:someday", Label: "Vault"},
 	}
-	for _, b := range s.Banners {
+	for _, b := range s.Areas {
 		items = append(items, pickerItem{ID: "banner:" + b.ID, Label: "⚑ " + b.Name})
 	}
 	for i := range s.Projects {
 		if p := s.Projects[i]; !p.Archived {
 			label := p.Name
-			if p.BannerID != "" {
-				if b := findBannerIn(s, p.BannerID); b != nil {
+			if p.AreaID != "" {
+				if b := findAreaIn(s, p.AreaID); b != nil {
 					label = b.Name + " / " + p.Name
 				}
 			}
@@ -463,9 +492,9 @@ func searchModal(s *store.Store) *Modal {
 		it := pickerItem{ID: "quest:" + q.ID, Label: q.Title}
 		if p := findProjectIn(s, q.ProjectID); p != nil {
 			it.Hint = p.Name
-		} else if q.BannerID == errandsBanner {
+		} else if q.AreaID == errandsArea {
 			it.Hint = errandsLabel
-		} else if b := findBannerIn(s, q.BannerID); b != nil {
+		} else if b := findAreaIn(s, q.AreaID); b != nil {
 			it.Hint = b.Name
 		} else {
 			it.Hint = "Questboard"
@@ -489,25 +518,25 @@ func findProjectIn(s *store.Store, id string) *model.Project {
 	return nil
 }
 
-// findBannerIn is a store-scoped banner lookup for jumpModal (which has no
+// findAreaIn is a store-scoped area lookup for jumpModal (which has no
 // Model receiver).
-func findBannerIn(s *store.Store, id string) *model.Banner {
-	for i := range s.Banners {
-		if s.Banners[i].ID == id {
-			return &s.Banners[i]
+func findAreaIn(s *store.Store, id string) *model.Area {
+	for i := range s.Areas {
+		if s.Areas[i].ID == id {
+			return &s.Areas[i]
 		}
 	}
 	return nil
 }
 
-// hallTargetFromJumpID turns a jump item's encoded ID into the hall cursor
+// directoryTargetFromJumpID turns a jump item's encoded ID into the directory cursor
 // target it selects.
-func hallTargetFromJumpID(id string) (cursorTarget, bool) {
+func directoryTargetFromJumpID(id string) (cursorTarget, bool) {
 	switch {
 	case strings.HasPrefix(id, "section:"):
 		return cursorTarget{kind: ui.RowSection, section: strings.TrimPrefix(id, "section:")}, true
 	case strings.HasPrefix(id, "banner:"):
-		return cursorTarget{kind: ui.RowBanner, bannerID: strings.TrimPrefix(id, "banner:")}, true
+		return cursorTarget{kind: ui.RowArea, areaID: strings.TrimPrefix(id, "banner:")}, true
 	case strings.HasPrefix(id, "project:"):
 		return cursorTarget{kind: ui.RowProject, projectID: strings.TrimPrefix(id, "project:")}, true
 	}
@@ -1020,13 +1049,6 @@ func (m *Model) commitTitleEdit() {
 	m.invalidateRender()
 }
 
-// cancelTitleEdit closes the inline title editor without saving.
-func (m *Model) cancelTitleEdit() {
-	m.titleEditor = nil
-	m.clearSelection()
-	m.invalidateRender()
-}
-
 // returnFromTitleEdit hands focus back to whichever pane the title editor was
 // entered from — the top of Sigils, or the top of the body.
 func (m *Model) returnFromTitleEdit() {
@@ -1044,11 +1066,11 @@ func (m *Model) updateModal(msg tea.KeyPressMsg) tea.Cmd {
 	mod := m.modal
 
 	// An inline title rename owns every key while it's open.
+	if m.titleEditor != nil && isFocusModal(mod.Kind) && msg.Code == tea.KeyEsc {
+		m.commitTitleEdit()
+	}
 	if m.titleEditor != nil && isFocusModal(mod.Kind) {
 		switch msg.Code {
-		case tea.KeyEsc:
-			m.cancelTitleEdit()
-			return nil
 		case tea.KeyEnter:
 			m.commitTitleEdit()
 			return nil
@@ -1127,8 +1149,8 @@ func (m *Model) updateModal(msg tea.KeyPressMsg) tea.Cmd {
 					id := items[mod.PickerIndex].ID
 					if questID, ok := strings.CutPrefix(id, "quest:"); ok {
 						m.navigateToQuest(questID)
-					} else if t, ok := hallTargetFromJumpID(id); ok {
-						m.selectHallTarget(t)
+					} else if t, ok := directoryTargetFromJumpID(id); ok {
+						m.selectDirectoryTarget(t)
 					}
 				}
 				m.closeModal()
@@ -1142,24 +1164,24 @@ func (m *Model) updateModal(msg tea.KeyPressMsg) tea.Cmd {
 						if mod.SagaLink {
 							m.setNextChapter(p, sel) // chain to the chosen next chapter
 						} else {
-							p.BannerID = sel // fly this campaign under the chosen banner
+							p.AreaID = sel // fly this campaign under the chosen area
 							m.save()
 						}
 					}
 				} else if target := m.findQuest(mod.TargetQuestID); target != nil {
-					if bannerID, ok := strings.CutPrefix(sel, bannerMoveTarget); ok {
-						// An area target — the quest becomes loose work under the banner.
+					if areaID, ok := strings.CutPrefix(sel, areaMoveTarget); ok {
+						// An area target — the quest becomes loose work under the area.
 						target.ProjectID = ""
-						target.BannerID = bannerID
+						target.AreaID = areaID
 					} else {
 						target.ProjectID = sel
-						// Filing inherits the campaign's Banner (its Area), so the quest
+						// Filing inherits the campaign's Area (its Area), so the quest
 						// still belongs to that sphere if it later leaves the campaign;
 						// dropping back to the Questboard clears it.
 						if p := m.findProject(sel); p != nil {
-							target.BannerID = p.BannerID
+							target.AreaID = p.AreaID
 						} else {
-							target.BannerID = ""
+							target.AreaID = ""
 						}
 					}
 					// Ctrl+A takes it up now (→ Camp); Ctrl+O leaves the status as-is.
@@ -1219,7 +1241,7 @@ func (m *Model) updateModal(msg tea.KeyPressMsg) tea.Cmd {
 					// Reflect the pinned agent immediately, and make sure the
 					// poll is running now that a workspace is pinned.
 					m.pendingConnBurstCode = id
-					cmd = tea.Batch(refreshAgentsCmd(), m.maybeStartAgentPoll(), m.playSound(sndAddConnection), m.pokeOverlayTick())
+					cmd = tea.Batch(m.hcLabelPin(id, target.ID), refreshAgentsCmd(), m.maybeStartAgentPoll(), m.playSound(sndAddConnection), m.pokeOverlayTick())
 				}
 			}
 			m.closeModal()
@@ -1418,7 +1440,8 @@ func (m *Model) renderModal() string {
 	var scheduleOptLines []int
 	// Confirm-delete button geometry, same idea (see the tail).
 	m.confirmBtnRow = -1
-	confirmBtnLine, confirmCancelW, confirmDeleteW, confirmContentW := -1, 0, 0, 0
+	confirmBtnLine, confirmContentW := -1, 0
+	var confirmBtnWidths []int
 
 	switch mod.Kind {
 	case ModalHelp:
@@ -1508,7 +1531,7 @@ func (m *Model) renderModal() string {
 			if mod.SagaLink {
 				title, noMatch = "Continues in which chapter?", "  (no eligible campaigns)"
 			} else {
-				title, noMatch = "Fly under which banner?", "  (no matching banners)"
+				title, noMatch = "File under which area?", "  (no matching areas)"
 			}
 		}
 		b.WriteString(ui.StyleTitle.Render(title))
@@ -1575,8 +1598,8 @@ func (m *Model) renderModal() string {
 		}
 		b.WriteString("\n\n")
 		confirmBtnLine = strings.Count(b.String(), "\n")
-		core, cw, dw := confirmButtons(mod.DeleteVerb, mod.DeleteFocus)
-		confirmCancelW, confirmDeleteW = cw, dw
+		core, widths := confirmButtonsRender(mod.confirmBtns(), mod.DeleteFocus)
+		confirmBtnWidths = widths
 		// The buttons sit bottom-right — pad the row to the box's content width.
 		confirmContentW = minInt(64, m.width-4) - 6 // box outer 64 − border(2) − padding(4)
 		b.WriteString(lipgloss.PlaceHorizontal(confirmContentW, lipgloss.Right, core))
@@ -1593,7 +1616,7 @@ func (m *Model) renderModal() string {
 		b.WriteString(ui.StyleMuted.Render("› ") + query + "\n\n")
 		items := mod.filteredPickerItems()
 		if len(items) == 0 {
-			b.WriteString(ui.StyleMuted.Render("  (no herdr agents — is the herdr server running?)") + "\n")
+			b.WriteString(ui.StyleMuted.Render("  (no agents — is Herdr running?)") + "\n")
 		}
 		pickerFirstLine, pickerItemCount = strings.Count(b.String(), "\n"), len(items)
 		for i, item := range items {
@@ -1612,7 +1635,7 @@ func (m *Model) renderModal() string {
 			} else {
 				body = ui.StyleName.Render(ws) + ui.StyleMuted.Render(" · "+tab)
 			}
-			b.WriteString("  " + icon + " " + body + "\n")
+			b.WriteString("  " + icon + " " + body + ui.StyleMuted.Render("  "+agentSourceTag(ag)) + "\n")
 		}
 		b.WriteString("\n" + ui.StyleMuted.Render("type to filter · ↑↓ choose · enter pin · esc cancel"))
 		content = b.String()
@@ -1624,7 +1647,9 @@ func (m *Model) renderModal() string {
 
 		b.WriteString(ui.StyleSectionHeader.Render("Title & body"))
 		b.WriteString("\n")
-		fmt.Fprintf(&b, "%-12s%s\n", "F2", ui.StyleMuted.Render("rename the title (or click it); Enter saves, Esc cancels"))
+		fmt.Fprintf(&b, "%-12s%s\n", "Esc", ui.StyleMuted.Render("back to the previous page"))
+		fmt.Fprintf(&b, "%-12s%s\n", "Ctrl+G", ui.StyleMuted.Render("back to the Tavern / Camp, closing every page"))
+		fmt.Fprintf(&b, "%-12s%s\n", "F2", ui.StyleMuted.Render("rename the title (or click it); Enter or Esc saves"))
 		fmt.Fprintf(&b, "%-12s%s\n", "Alt+←/→", ui.StyleMuted.Render("resize the Sigils / body split (Alt+↑/↓ too when in Sigils)"))
 		fmt.Fprintf(&b, "%-12s%s\n", `# `, ui.StyleMuted.Render("start a line with this for a heading"))
 		fmt.Fprintf(&b, "%-12s%s\n", `- `, ui.StyleMuted.Render("start an objective; Ctrl+D checks it off"))
@@ -1670,7 +1695,7 @@ func (m *Model) renderModal() string {
 		b.WriteString("\n")
 		fmt.Fprintf(&b, "%-12s%s\n", "Tab", ui.StyleMuted.Render("open a listed quest's own detail"))
 		fmt.Fprintf(&b, "%-12s%s\n", "Enter", ui.StyleMuted.Render("add via \"+ New Quest\", or a sibling below one"))
-		fmt.Fprintf(&b, "%-12s%s\n", "Ctrl+D/G/T", ui.StyleMuted.Render("toggle done / taken / type"))
+		fmt.Fprintf(&b, "%-12s%s\n", "Ctrl+D/A/T", ui.StyleMuted.Render("toggle done / taken / type"))
 		fmt.Fprintf(&b, "%-12s%s\n", "Ctrl+P", ui.StyleMuted.Render("move to another campaign"))
 		fmt.Fprintf(&b, "%-12s%s\n", "Ctrl+X", ui.StyleMuted.Render("delete (inline y/n)"))
 		fmt.Fprintf(&b, "%-12s%s\n", "Shift+↑/↓", ui.StyleMuted.Render("reorder"))
@@ -1746,13 +1771,24 @@ func (m *Model) renderModal() string {
 		}
 		m.confirmBtnRow = boxTop + 2 + confirmBtnLine
 		// Buttons are right-aligned within the content width (contentLeft = border
-		// 1 + hpad 2 from the box's left edge).
+		// 1 + hpad 2 from the box's left edge); map each pill's X extent in order.
 		contentLeft := boxLeft + 3
-		btnStart := contentLeft + confirmContentW - (confirmCancelW + confirmBtnGap + confirmDeleteW)
-		m.confirmCancelX0 = btnStart
-		m.confirmCancelX1 = btnStart + confirmCancelW
-		m.confirmDeleteX0 = m.confirmCancelX1 + confirmBtnGap
-		m.confirmDeleteX1 = m.confirmDeleteX0 + confirmDeleteW
+		total := 0
+		for i, w := range confirmBtnWidths {
+			if i > 0 {
+				total += confirmBtnGap
+			}
+			total += w
+		}
+		m.confirmBtnX = m.confirmBtnX[:0]
+		x := contentLeft + confirmContentW - total
+		for i, w := range confirmBtnWidths {
+			if i > 0 {
+				x += confirmBtnGap
+			}
+			m.confirmBtnX = append(m.confirmBtnX, [2]int{x, x + w})
+			x += w
+		}
 	}
 
 	return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, box)
@@ -1782,8 +1818,8 @@ func (m *Model) viewQuestDetail() string {
 	}
 	margin := strings.Repeat(" ", leftMargin)
 
-	// Header (back / help), clickable.
-	back := ui.StyleMuted.Render("← back (esc)")
+	// Header (back / home / help), clickable.
+	back := m.renderFocusHeaderLeft(leftMargin)
 	right := ui.StyleMuted.Render("F1 help")
 	if m.toastActive() {
 		right = m.renderToast()
@@ -1794,7 +1830,6 @@ func (m *Model) viewQuestDetail() string {
 	}
 	headerLine := back + strings.Repeat(" ", hpad) + right
 	m.focusLeftMargin = leftMargin // the back-click hit-test (handleFocusPointer) reads this
-	m.focusBackWidth = lipgloss.Width(back)
 	m.focusHelpX = leftMargin + m.focusBackWidth + hpad
 	m.focusHelpWidth = lipgloss.Width(right)
 	if m.toastActive() {
@@ -1843,7 +1878,7 @@ func (m *Model) viewQuestDetail() string {
 	if detailInnerW < 4 {
 		detailInnerW = 4
 	}
-	bodyWrapW := bodyW - 4
+	bodyWrapW := bodyW - 5 // cursor mark(2) + 3-col lead
 	if bodyWrapW < 8 {
 		bodyWrapW = 8
 	}
@@ -2045,7 +2080,7 @@ func (m *Model) renderFocusView() string {
 	m.focusDetailX = leftMargin
 	m.focusBodyX = leftMargin
 
-	back := ui.StyleMuted.Render("← back (esc)")
+	back := m.renderFocusHeaderLeft(leftMargin)
 	right := ui.StyleMuted.Render("F1 help")
 	if m.toastActive() {
 		right = m.renderToast()
@@ -2136,8 +2171,7 @@ func (m *Model) renderFocusView() string {
 			}
 		}
 	}
-	m.focusBackWidth = lipgloss.Width(back)
-	m.focusHelpX = leftMargin + m.focusBackWidth + pad
+	m.focusHelpX = leftMargin + lipgloss.Width(back) + pad
 	m.focusHelpWidth = lipgloss.Width(right)
 	if m.toastActive() {
 		m.focusHelpWidth = 0 // the toast isn't a button
@@ -2173,6 +2207,38 @@ func (m *Model) renderFocusView() string {
 	}
 	m.cursorMoved = false // consumed; the wheel scrolls freely until the next key move
 	return strings.TrimRight(b.String(), "\n")
+}
+
+// renderFocusHeaderLeft renders a detail page's "← back (esc)" and
+// "⌂ <view> (ctrl+g)" buttons and records their click extents.
+func (m *Model) renderFocusHeaderLeft(leftMargin int) string {
+	back := ui.StyleMuted.Render("← back (esc)")
+	home := ui.StyleMuted.Render("⌂ " + m.baseViewName() + " (ctrl+g)")
+	const gap = "   "
+	m.focusBackWidth = lipgloss.Width(back)
+	m.focusHomeX = leftMargin + m.focusBackWidth + len(gap)
+	m.focusHomeWidth = lipgloss.Width(home)
+	return back + gap + home
+}
+
+// baseViewName names the view beneath every open detail page.
+func (m *Model) baseViewName() string {
+	switch {
+	case m.venturing():
+		return "wilds"
+	case m.wilds:
+		return "camp"
+	default:
+		return "tavern"
+	}
+}
+
+// returnToView backs out of every stacked detail page to the base view,
+// running each page's own Esc so its edits commit the same way.
+func (m *Model) returnToView() {
+	for i := 0; i < 64 && m.modal != nil && isFocusModal(m.modal.Kind); i++ {
+		m.updateModal(tea.KeyPressMsg{Code: tea.KeyEsc})
+	}
 }
 
 // foldHint is the muted "···" shown at the top/bottom edge of a scrolled
@@ -2286,6 +2352,8 @@ func (m *Model) handleFocusPointer(mouse tea.Mouse, press bool) tea.Cmd {
 		switch {
 		case mouse.X >= m.focusLeftMargin && mouse.X < m.focusLeftMargin+m.focusBackWidth:
 			return m.updateModal(tea.KeyPressMsg{Code: tea.KeyEsc})
+		case mouse.X >= m.focusHomeX && mouse.X < m.focusHomeX+m.focusHomeWidth:
+			m.returnToView()
 		case mouse.X >= m.focusHelpX && mouse.X < m.focusHelpX+m.focusHelpWidth:
 			m.pushModal(detailHelpModal())
 		}
@@ -2381,9 +2449,9 @@ func (m *Model) handleFocusPointer(mouse tea.Mouse, press bool) tea.Cmd {
 		return nil
 	}
 
-	// Body text starts at column 4 + 2·indent (cursor mark + indent + lead)
+	// Body text starts at column 5 + 2·indent (cursor mark + 3-col lead + indent)
 	// within the body column (right column in the quest detail).
-	textCol := m.focusBodyX + 4 + 2*(*body)[bodyIdx].Indent
+	textCol := m.focusBodyX + 5 + 2*(*body)[bodyIdx].Indent
 
 	if press {
 		raw := []rune((*body)[bodyIdx].Text)

@@ -221,9 +221,10 @@ func TestTrailRowContent(t *testing.T) {
 	if !strings.Contains(got, ui.GlyphPRApproval+" 1/2") {
 		t.Errorf("content should show the approval count with its icon: %q", got)
 	}
-	// A PR with no reviewers (#2) hides the approvals badge entirely.
-	if strings.Contains(m.trailRowContent("#2"), ui.GlyphPRApproval) {
-		t.Error("a PR with no reviewers should not show an approvals badge")
+	// A PR with no reviewers (#2) still shows the approvals badge, as 0/0 —
+	// rather than dropping it (which read as "no review info").
+	if !strings.Contains(m.trailRowContent("#2"), ui.GlyphPRApproval+" 0/0") {
+		t.Errorf("a PR with no reviewers should show 󰀈 0/0: %q", m.trailRowContent("#2"))
 	}
 }
 

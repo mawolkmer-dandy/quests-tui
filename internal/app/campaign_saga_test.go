@@ -113,11 +113,11 @@ func TestSagaNavRowsRenderAndDrill(t *testing.T) {
 		t.Fatalf("Ch.2 should show both chapter links (from c1, in c3): %+v", rows)
 	}
 
-	// Drilling a saga link jumps the hall/pane to that campaign.
-	m.hallCursor = cursorTarget{kind: ui.RowProject, projectID: "c2"}
+	// Drilling a saga link jumps the directory/pane to that campaign.
+	m.directoryCursor = cursorTarget{kind: ui.RowProject, projectID: "c2"}
 	m.setCursor(*in)
 	m.handleReveal() // Tab
-	if m.hallCursor.projectID != "c3" {
-		t.Fatalf("drilling '→ Continues in' should show c3, got %q", m.hallCursor.projectID)
+	if m.directoryCursor.projectID != "c3" {
+		t.Fatalf("drilling '→ Continues in' should show c3, got %q", m.directoryCursor.projectID)
 	}
 }

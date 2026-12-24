@@ -107,7 +107,7 @@ func Drain(baseDir string, s *store.Store) int {
 		return 0
 	}
 	for _, e := range entries {
-		s.Quests = append(s.Quests, e.toQuest())
+		s.Quests = append(s.Quests, e.Quest(store.NewID()))
 	}
 	// Only remove spool files once they're in the store's memory; the caller
 	// saving afterwards is what makes it durable, but a crash before save just
@@ -118,7 +118,11 @@ func Drain(baseDir string, s *store.Store) int {
 	return len(entries)
 }
 
-func (e Entry) toQuest() model.Quest {
+// Quest builds the quest a capture becomes, with the given quest id: a side
+// quest unless Type is "main", open, high priority when Important, the note
+// split into body lines. The remote "new" command reuses it so both capture
+// paths make the same quest.
+func (e Entry) Quest(id string) model.Quest {
 	t := model.QuestTypeSide
 	if e.Type == string(model.QuestTypeMain) {
 		t = model.QuestTypeMain
@@ -138,7 +142,7 @@ func (e Entry) toQuest() model.Quest {
 		priority = model.PriorityHigh
 	}
 	return model.Quest{
-		ID:        store.NewID(),
+		ID:        id,
 		Title:     e.Title,
 		Type:      t,
 		Status:    model.StatusOpen,

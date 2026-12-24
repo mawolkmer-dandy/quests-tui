@@ -41,6 +41,11 @@ const (
 	// the quest. BodyLineID identifies which body line it maps to; Ctrl+D marks
 	// that line done, which drops the row from the list.
 	RowWildsObjective
+	// RowWildsHeading is a quest body heading shown above its pending objectives
+	// in the Wilds view — a muted, non-selectable group label. It appears only
+	// while the heading has at least one pending objective below it. BodyLineID
+	// identifies the heading line.
+	RowWildsHeading
 	// RowLookout is one usage dashboard in the Tavern's Lookouts section;
 	// RowLookoutQuest is the collapsible quest header grouping that quest's
 	// lookouts (and, in the focused page, its tracks). RowTrack is one found
@@ -53,12 +58,12 @@ const (
 	// the same content for parked/archived quests. Section names the parent
 	// section; its expanded state lives under a synthetic collapsedProjects key.
 	RowVaultHeader
-	// RowBanner is a Banner (Area) header in the campaigns hall; its campaigns
-	// nest beneath it, collapsible (keyed by banner ID in collapsedProjects,
-	// which never collides with project/quest IDs). RowNewBanner is the
-	// "+ New Banner" affordance.
-	RowBanner
-	RowNewBanner
+	// RowArea is an Area header in the campaigns directory; its campaigns
+	// nest beneath it, collapsible (keyed by area ID in collapsedProjects,
+	// which never collides with project/quest IDs). RowNewArea is the
+	// "+ New Area" affordance.
+	RowArea
+	RowNewArea
 	// RowBodyLine is one line of a campaign's inline notes (Project.Body),
 	// rendered at the top of its Tavern pane. ProjectID names the campaign;
 	// BodyLineID identifies the line. Plain prose only — no objective/heading
@@ -100,16 +105,16 @@ type Row struct {
 	TrackEvent     string // for RowTrack: the tracking-event name
 	Code           string // for RowTrail: the PR code, e.g. "#123"
 	Repo           string // for RowTrail: the PR's "owner/repo"
-	BannerID       string // for RowBanner; also on a RowNewProject to create the campaign inside that banner
-	// Bare drops the collapse chevron on a RowBanner/RowProject that isn't
-	// collapsible in context — a banner title, or a campaign shown as a
+	AreaID         string // for RowArea; also on a RowNewProject to create the campaign inside that area
+	// Bare drops the collapse chevron on a RowArea/RowProject that isn't
+	// collapsible in context — an area title, or a campaign shown as a
 	// drill-in row (Enter opens it, it doesn't expand in place).
 	Bare bool
 	// Dim mutes a quest/campaign row that's in a "Later" (inactive) group, so
 	// active work reads brighter than the backlog beside it.
 	Dim bool
 	// Header marks the campaign row that titles its own pane — rendered as a
-	// page title (bold, UPPERCASED, campaign-accent) a tier below the banner
+	// page title (bold, UPPERCASED, campaign-accent) a tier below the area
 	// title, so it doesn't read like just another body row.
 	Header bool
 }
@@ -119,7 +124,7 @@ type Row struct {
 // all button (see RowLabel in RenderRow), so it's selectable too.
 func (r Row) Selectable() bool {
 	switch r.Kind {
-	case RowProject, RowQuest, RowSection, RowNewProject, RowNewQuest, RowLabel, RowRune, RowVaultCampaign, RowRuneQuest, RowWildsObjective, RowLookout, RowLookoutQuest, RowTrack, RowVaultHeader, RowBanner, RowNewBanner, RowBodyLine, RowSagaLink, RowTrailQuest, RowTrail:
+	case RowProject, RowQuest, RowSection, RowNewProject, RowNewQuest, RowLabel, RowRune, RowVaultCampaign, RowRuneQuest, RowWildsObjective, RowLookout, RowLookoutQuest, RowTrack, RowVaultHeader, RowArea, RowNewArea, RowBodyLine, RowSagaLink, RowTrailQuest, RowTrail:
 		return true
 	}
 	return false
@@ -179,6 +184,10 @@ func QuestGlyph(q *model.Quest) (string, lipgloss.Style) {
 		glyph = GlyphQuestActive
 	case model.StatusDone:
 		glyph = GlyphQuestDone
+	case model.StatusCanceled:
+		// A withdrawn quest drops its type color too — it reads greyed-out, not
+		// gold/blue — so it's unmistakable from a (same-shape) finished one.
+		glyph, style = GlyphQuestCanceled, StyleMuted
 	}
 	return glyph, style
 }
@@ -191,7 +200,7 @@ func QuestGlyph(q *model.Quest) (string, lipgloss.Style) {
 // them. Within a tier ordering stays manual (see SortBucket, moveQuest).
 func questPriority(q model.Quest) int {
 	switch {
-	case DoneToBottom && q.Status == model.StatusDone:
+	case DoneToBottom && q.Closed():
 		return 5
 	case LowPriorityToBottom && q.Priority == model.PriorityLow:
 		return 4
@@ -207,22 +216,22 @@ func questPriority(q model.Quest) int {
 }
 
 // priorityIndicator renders the 2-col slot left of a quest's glyph for its
-// PriorityIndicator exposes priorityIndicator for the hall's own campaign
+// PriorityIndicator exposes priorityIndicator for the directory's own campaign
 // renderer (which doesn't go through RenderRow).
 func PriorityIndicator(p model.Priority) string { return priorityIndicator(p) }
 
-// priority level (arrow + space), blank when none — kept a fixed width so
-// glyphs stay aligned.
+// priority level (rank glyph + two spaces), blank when none — a fixed 3-col
+// width so glyphs stay aligned and the marker isn't jammed against the glyph.
 func priorityIndicator(p model.Priority) string {
 	switch p {
 	case model.PriorityMedium:
-		return StylePriorityMedium.Render(GlyphImportant) + " "
+		return StylePriorityMedium.Render(GlyphPriority) + "  "
 	case model.PriorityHigh:
-		return StyleImportant.Render(GlyphImportant) + " "
+		return StyleImportant.Render(GlyphPriority) + "  "
 	case model.PriorityLow:
-		return StyleMuted.Render(GlyphPriorityLow) + " "
+		return StylePriorityLow.Render(GlyphPriorityLow) + "  "
 	default:
-		return "  "
+		return "   "
 	}
 }
 
@@ -254,7 +263,7 @@ func questsForProject(s *store.Store, projectID string) []model.Quest {
 func questsForInbox(s *store.Store) []model.Quest {
 	var out []model.Quest
 	for _, q := range s.Quests {
-		if q.InQuestboard() { // no campaign AND no banner — a truly unfiled notice
+		if q.InQuestboard() { // no campaign AND no area — a truly unfiled notice
 			out = append(out, q)
 		}
 	}
@@ -277,7 +286,7 @@ func projectProgress(s *store.Store, projectID string) (done, total int) {
 			continue
 		}
 		total++
-		if q.Status == model.StatusDone {
+		if q.Closed() {
 			done++
 		}
 	}
@@ -386,88 +395,88 @@ func inboxRows(s *store.Store, collapsedSections map[string]bool) []Row {
 
 func campaignRows(s *store.Store, collapsedProjects map[string]bool) []Row {
 	rows := []Row{{Kind: RowLabel, Label: "Campaigns", Collapsed: allCampaignsCollapsed(s, collapsedProjects)}}
-	// A campaign shows in the hall unless it's been vaulted (archived). Completed
+	// A campaign shows in the directory unless it's been vaulted (archived). Completed
 	// campaigns STAY here (done-styled, like a done quest) until you send them to
 	// the Vault yourself with Ctrl+V — nothing auto-moves.
 	live := func(p model.Project) bool { return !p.Archived }
-	emit := func(bannerID string, nested bool) {
+	emit := func(areaID string, nested bool) {
 		for _, p := range s.Projects {
-			if live(p) && p.BannerID == bannerID {
+			if live(p) && p.AreaID == areaID {
 				rows = appendProject(s, rows, p, collapsedProjects, nested, true)
 			}
 		}
 	}
-	// Banners, each grouping its campaigns (indented beneath it); a collapsed
-	// banner hides them.
-	for _, b := range s.Banners {
+	// Areas, each grouping its campaigns (indented beneath it); a collapsed
+	// area hides them.
+	for _, b := range s.Areas {
 		collapsed := collapsedProjects[b.ID]
-		rows = append(rows, Row{Kind: RowBanner, BannerID: b.ID, Label: b.Name, Collapsed: collapsed})
+		rows = append(rows, Row{Kind: RowArea, AreaID: b.ID, Label: b.Name, Collapsed: collapsed})
 		if collapsed {
 			continue
 		}
-		// Loose quests living directly under the banner (ongoing area work) come
-		// first, then a "+ New Quest" for them, then the banner's campaigns.
-		for _, q := range looseQuestsUnderBanner(s, b.ID) {
+		// Loose quests living directly under the area (ongoing area work) come
+		// first, then a "+ New Quest" for them, then the area's campaigns.
+		for _, q := range looseQuestsUnderArea(s, b.ID) {
 			rows = append(rows, Row{Kind: RowQuest, QuestID: q.ID, Nested: true})
 		}
-		rows = append(rows, Row{Kind: RowNewQuest, BannerID: b.ID, Nested: true})
+		rows = append(rows, Row{Kind: RowNewQuest, AreaID: b.ID, Nested: true})
 		emit(b.ID, true)
-		rows = append(rows, Row{Kind: RowNewProject, BannerID: b.ID, Nested: true}) // + New Campaign here
+		rows = append(rows, Row{Kind: RowNewProject, AreaID: b.ID, Nested: true}) // + New Campaign here
 	}
-	// Ungrouped campaigns (no banner) fall at the end, above the global "+ New".
+	// Ungrouped campaigns (no area) fall at the end, above the global "+ New".
 	emit("", false)
-	rows = append(rows, Row{Kind: RowNewBanner})
+	rows = append(rows, Row{Kind: RowNewArea})
 	return append(rows, Row{Kind: RowNewProject})
 }
 
-// findBanner returns the banner with the given ID, or nil.
-func findBanner(s *store.Store, id string) *model.Banner {
-	for i := range s.Banners {
-		if s.Banners[i].ID == id {
-			return &s.Banners[i]
+// findArea returns the area with the given ID, or nil.
+func findArea(s *store.Store, id string) *model.Area {
+	for i := range s.Areas {
+		if s.Areas[i].ID == id {
+			return &s.Areas[i]
 		}
 	}
 	return nil
 }
 
-// looseQuestsUnderBanner is the quests that live directly under a banner — no
+// looseQuestsUnderArea is the quests that live directly under an area — no
 // campaign (empty ProjectID), not parked — in store order.
-func looseQuestsUnderBanner(s *store.Store, bannerID string) []model.Quest {
+func looseQuestsUnderArea(s *store.Store, areaID string) []model.Quest {
 	var out []model.Quest
 	for _, q := range s.Quests {
-		if q.ProjectID == "" && q.BannerID == bannerID && !q.Vaulted {
+		if q.ProjectID == "" && q.AreaID == areaID && !q.Vaulted {
 			out = append(out, q)
 		}
 	}
 	return out
 }
 
-// ErrandsBannerID is the reserved BannerID of the pinned Errands area (shared
-// with the app package's errandsBanner sentinel), so rendering can give it a
+// ErrandsAreaID is the reserved AreaID of the pinned Errands area (shared
+// with the app package's errandsArea sentinel), so rendering can give it a
 // distinct treatment — a checklist glyph and the accent color — and count its
 // loose quests rather than campaigns.
-const ErrandsBannerID = "errands"
+const ErrandsAreaID = "errands"
 
-// BannerItemCount exposes bannerItemCount for the Tavern hall.
-func BannerItemCount(s *store.Store, bannerID string) int {
-	return bannerItemCount(s, bannerID)
+// AreaItemCount exposes areaItemCount for the Tavern directory.
+func AreaItemCount(s *store.Store, areaID string) int {
+	return areaItemCount(s, areaID)
 }
 
-// bannerItemCount is how many live (un-vaulted) items sit directly under a
-// banner — its campaigns plus any loose quests filed on the banner with no
+// areaItemCount is how many live (un-vaulted) items sit directly under a
+// area — its campaigns plus any loose quests filed on the area with no
 // campaign. Errands hold only loose quests, so this is what makes their badge
 // count the errands; a normal area counts both.
-func bannerItemCount(s *store.Store, bannerID string) int {
+func areaItemCount(s *store.Store, areaID string) int {
 	n := 0
 	for i := range s.Projects {
-		if p := s.Projects[i]; !p.Archived && p.BannerID == bannerID {
+		if p := s.Projects[i]; !p.Archived && p.AreaID == areaID {
 			n++
 		}
 	}
 	for i := range s.Quests {
-		// Loose quests count as outstanding area work — done ones are finished, so
-		// they drop out of the count (they still show in the area's Done group).
-		if q := s.Quests[i]; q.ProjectID == "" && q.BannerID == bannerID && !q.Vaulted && q.Status != model.StatusDone {
+		// Loose quests count as outstanding area work — closed ones (done or
+		// canceled) drop out of the count (they still show in the area's groups).
+		if q := s.Quests[i]; q.ProjectID == "" && q.AreaID == areaID && !q.Vaulted && !q.Closed() {
 			n++
 		}
 	}
@@ -778,11 +787,11 @@ func addSpacers(rows []Row) []Row {
 	for i, r := range rows {
 		if i > 0 {
 			prev := rows[i-1]
-			groupStart := r.Kind == RowProject || r.Kind == RowNewProject || r.Kind == RowSection || r.Kind == RowLabel || r.Kind == RowBanner || r.Kind == RowNewBanner
-			// A banner's first campaign hugs its header (no separating blank), so
+			groupStart := r.Kind == RowProject || r.Kind == RowNewProject || r.Kind == RowSection || r.Kind == RowLabel || r.Kind == RowArea || r.Kind == RowNewArea
+			// An area's first campaign hugs its header (no separating blank), so
 			// the group reads as one block; everything else gets breathing room.
-			hugsBanner := (r.Kind == RowProject || r.Kind == RowNewProject) && prev.Kind == RowBanner
-			if groupStart && !hugsBanner {
+			hugsArea := (r.Kind == RowProject || r.Kind == RowNewProject) && prev.Kind == RowArea
+			if groupStart && !hugsArea {
 				out = append(out, Row{Kind: RowSpacer})
 			}
 		}
@@ -877,7 +886,7 @@ func RenderRow(row Row, s *store.Store, titleView string, isCursor, isNew bool, 
 		if name == "" {
 			switch {
 			case row.Header:
-				// The campaign's own pane title — a tier below the banner header:
+				// The campaign's own pane title — a tier below the area header:
 				// bold + UPPERCASED in the campaign accent (real-case while editing,
 				// which is when titleView is non-empty and skips this branch).
 				name = StyleCampaignTitle.Render(strings.ToUpper(p.Name))
@@ -903,11 +912,11 @@ func RenderRow(row Row, s *store.Store, titleView string, isCursor, isNew bool, 
 				ringStyle = StyleCampaignTitle
 			}
 			ring := ringStyle.Render(model.ProgressBucket(done, total))
-			line = withHint(fmt.Sprintf("%s%s%s%s %s", cursorMark, nestIndent, prio, ring, name))
+			line = withHint(fmt.Sprintf("%s%s%s%s  %s", cursorMark, nestIndent, prio, ring, name))
 			progress = StyleMuted.Render(fmt.Sprintf("%d/%d", done, total))
 		} else {
 			progress = StyleMuted.Render(fmt.Sprintf("%s %d/%d", model.ProgressBucket(done, total), done, total))
-			line = withHint(fmt.Sprintf("%s%s%s%s %s", cursorMark, nestIndent, prio, caret(row.Collapsed), name))
+			line = withHint(fmt.Sprintf("%s%s%s%s  %s", cursorMark, nestIndent, prio, caret(row.Collapsed), name))
 		}
 		pad := width - lipgloss.Width(progress) - 1
 		if pad < lipgloss.Width(line) {
@@ -928,6 +937,8 @@ func RenderRow(row Row, s *store.Store, titleView string, isCursor, isNew bool, 
 		title := titleView
 		if title == "" {
 			switch {
+			case q.Status == model.StatusCanceled:
+				title = StyleCanceled.Render(q.Title)
 			case q.Status == model.StatusDone:
 				title = StyleDone.Render(q.Title)
 			case row.Dim:
@@ -952,7 +963,7 @@ func RenderRow(row Row, s *store.Store, titleView string, isCursor, isNew bool, 
 		// carry the same slot, so quests and campaigns still line up.
 		prio := priorityIndicator(q.Priority)
 		badge := QuestScheduleBadge(q, time.Now())
-		return withHint(fmt.Sprintf("%s%s%s%s %s%s%s%s", cursorMark, nestIndent, prio, iconView, title, tag, progress, badge)), hintX
+		return withHint(fmt.Sprintf("%s%s%s%s  %s%s%s%s", cursorMark, nestIndent, prio, iconView, title, tag, progress, badge)), hintX
 
 	case RowSection:
 		label, count := sectionInfo(s, row.Section)
@@ -964,37 +975,37 @@ func RenderRow(row Row, s *store.Store, titleView string, isCursor, isNew bool, 
 		}
 		return withHint(StyleSectionHeader.Render(fmt.Sprintf("%s%s %s (%d)", cursorMark, caret(row.Collapsed), label, count))), hintX
 
-	case RowBanner:
+	case RowArea:
 		nm := row.Label
-		if b := findBanner(s, row.BannerID); b != nil {
+		if b := findArea(s, row.AreaID); b != nil {
 			nm = b.Name
 		}
-		// A Banner reads as an AREA header — bold, accent-colored, UPPERCASED, with
+		// An Area reads as an AREA header — bold, accent-colored, UPPERCASED, with
 		// a flag emblem — visually a tier above the plain-white campaigns nested
 		// under it. The pinned Errands area is set apart with the tavern's warm
 		// accent and a checklist emblem, so it reads as a fixture, not a user area.
-		bannerStyle := lipgloss.NewStyle().Bold(true).Foreground(ColorHeading)
-		glyph := "\U000f023b" // nf-md-flag (a banner); the banner's own icon overrides
-		if row.BannerID == ErrandsBannerID {
-			bannerStyle = lipgloss.NewStyle().Bold(true).Foreground(ColorAccent)
+		areaStyle := lipgloss.NewStyle().Bold(true).Foreground(ColorHeading)
+		glyph := "\U000f023b" // nf-md-flag (an area); the area's own icon overrides
+		if row.AreaID == ErrandsAreaID {
+			areaStyle = lipgloss.NewStyle().Bold(true).Foreground(ColorAccent)
 			glyph = GlyphErrands
 		}
 		name := titleView
 		if name == "" {
-			name = bannerStyle.Render(strings.ToUpper(nm))
+			name = areaStyle.Render(strings.ToUpper(nm))
 		}
-		if b := findBanner(s, row.BannerID); b != nil && b.Icon != "" {
+		if b := findArea(s, row.AreaID); b != nil && b.Icon != "" {
 			glyph = b.Icon
 		}
-		count := StyleMuted.Render(fmt.Sprintf(" (%d)", bannerItemCount(s, row.BannerID)))
+		count := StyleMuted.Render(fmt.Sprintf(" (%d)", areaItemCount(s, row.AreaID)))
 		if row.Bare {
-			// A banner title (not collapsible) — no chevron.
-			return withHint(fmt.Sprintf("%s%s %s%s", cursorMark, bannerStyle.Render(glyph), name, count)), hintX
+			// An area title (not collapsible) — no chevron.
+			return withHint(fmt.Sprintf("%s%s %s%s", cursorMark, areaStyle.Render(glyph), name, count)), hintX
 		}
-		return withHint(fmt.Sprintf("%s%s %s %s%s", cursorMark, caret(row.Collapsed), bannerStyle.Render(glyph), name, count)), hintX
+		return withHint(fmt.Sprintf("%s%s %s %s%s", cursorMark, caret(row.Collapsed), areaStyle.Render(glyph), name, count)), hintX
 
-	case RowNewBanner:
-		return cursorMark + StyleMuted.Render("+ New Banner"), -1
+	case RowNewArea:
+		return cursorMark + StyleMuted.Render("+ New Area"), -1
 
 	case RowNewProject:
 		label := row.Label
@@ -1047,6 +1058,28 @@ func RenderRow(row Row, s *store.Store, titleView string, isCursor, isNew bool, 
 		body := StyleMuted.Render(row.Label) + nameStyle.Render(p.Name)
 		return withHint(fmt.Sprintf("%s%s%s", cursorMark, nestIndent, body)), hintX
 
+	case RowWildsHeading:
+		q := findQuest(s, row.QuestID)
+		if q == nil {
+			return "", -1
+		}
+		display, extraIndent, found := "", 0, false
+		for _, l := range q.Body {
+			if l.ID == row.BodyLineID {
+				_, display = model.ClassifyBodyLine(l.Text)
+				extraIndent = 2 * l.Indent
+				found = true
+				break
+			}
+		}
+		if !found {
+			return "", -1
+		}
+		// Muted group label at the objective glyph column (one step left of the
+		// objective text), no checkbox — a quiet heading over its pending items.
+		indent := strings.Repeat(" ", 6+extraIndent)
+		return cursorMark + indent + StyleMuted.Render(display), -1
+
 	case RowWildsObjective:
 		q := findQuest(s, row.QuestID)
 		if q == nil {
@@ -1072,7 +1105,7 @@ func RenderRow(row Row, s *store.Store, titleView string, isCursor, isNew bool, 
 		if titleView != "" {
 			text = titleView // live editor when this objective is being renamed
 		}
-		return withHint(fmt.Sprintf("%s%s%s %s", cursorMark, indent, check, text)), hintX
+		return withHint(fmt.Sprintf("%s%s%s  %s", cursorMark, indent, check, text)), hintX
 
 	case RowRune:
 		// titleView is the app-rendered "glyph key  state" content (the live
@@ -1117,7 +1150,7 @@ func RenderRow(row Row, s *store.Store, titleView string, isCursor, isNew bool, 
 
 	case RowDayHeader:
 		// Indented past the cursor-mark gutter so a group label ("Later", a
-		// Vault day) lines up with the banner title and the items beneath it.
+		// Vault day) lines up with the area title and the items beneath it.
 		return "  " + StyleMuted.Render(row.Label), -1
 
 	case RowVaultCampaign:
@@ -1132,10 +1165,10 @@ func RenderRow(row Row, s *store.Store, titleView string, isCursor, isNew bool, 
 		return withHint(fmt.Sprintf("%s%s %s", cursorMark, StyleMuted.Render(GlyphArchived), name)), hintX
 
 	case RowLabel:
-		banner := StyleOrnament.Render(GlyphFlourishL) + " " +
+		area := StyleOrnament.Render(GlyphFlourishL) + " " +
 			StyleSectionHeader.Render(row.Label) + " " +
 			StyleOrnament.Render(GlyphFlourishR)
-		return withHint(cursorMark + banner), hintX
+		return withHint(cursorMark + area), hintX
 
 	case RowSpacer:
 		return "", -1

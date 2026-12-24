@@ -86,6 +86,22 @@ diff --git a/x/enamel.types.ts b/x/enamel.types.ts
 	}
 }
 
+// The main shared-types file is `launchdarkly.types.ts` (no hyphen) and newer
+// flags are camelCase — both must be detected (PR #58848 was missed before).
+func TestParseFlagsFromDiffCamelCaseNoHyphen(t *testing.T) {
+	diff := `diff --git a/shared-libs/shared-types/src/config/launchdarkly.types.ts b/shared-libs/shared-types/src/config/launchdarkly.types.ts
+--- a/shared-libs/shared-types/src/config/launchdarkly.types.ts
++++ b/shared-libs/shared-types/src/config/launchdarkly.types.ts
+@@ -1,2 +1,3 @@ export const Flags = z.object({
++    enableNewThing: z.boolean(), // owner: team-a
+`
+	got := parseFlagsFromDiff(diff)
+	want := []string{"enableNewThing"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("flags = %v, want %v", got, want)
+	}
+}
+
 func TestGraphiteStackRE(t *testing.T) {
 	// Shape of a real Graphite "Current stack" comment body.
 	body := "This PR is part of the following stack, managed by <a href=\"https://graphite.dev\">Graphite</a>:\n" +

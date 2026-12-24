@@ -21,10 +21,20 @@ const (
 type QuestStatus string
 
 const (
-	StatusOpen   QuestStatus = ""
-	StatusActive QuestStatus = "active"
-	StatusDone   QuestStatus = "done"
+	StatusOpen     QuestStatus = ""
+	StatusActive   QuestStatus = "active"
+	StatusDone     QuestStatus = "done"
+	StatusCanceled QuestStatus = "canceled"
 )
+
+// Closed reports whether the quest is in a terminal state — finished (done) or
+// withdrawn (canceled). Both behave the same everywhere work is gathered: they
+// drop out of Camp and the Errands/progress counts and sink to the bottom of
+// lists. They differ only in how they render (see QuestGlyph / StyleCanceled),
+// so render sites still test Status directly rather than calling this.
+func (q *Quest) Closed() bool {
+	return q.Status == StatusDone || q.Status == StatusCanceled
+}
 
 // Priority is an optional emphasis on a quest, orthogonal to type/status.
 // Medium and High float to the top (when priority_to_top is on); Low is a
@@ -81,9 +91,9 @@ type Quest struct {
 	Priority  Priority    `json:"priority,omitempty"`  // optional emphasis, shown with a left arrow; orthogonal to type/status
 	Important bool        `json:"important,omitempty"` // deprecated: migrated to Priority=High on load
 	ProjectID string      `json:"projectId"`
-	// BannerID, set together with an empty ProjectID, marks a quest that lives
-	// loose directly under a Banner (ongoing area work, not part of any campaign).
-	BannerID    string     `json:"bannerId,omitempty"`
+	// AreaID, set together with an empty ProjectID, marks a quest that lives
+	// loose directly under an Area (ongoing area work, not part of any campaign).
+	AreaID      string     `json:"bannerId,omitempty"`
 	Body        []BodyLine `json:"body"`
 	CreatedAt   time.Time  `json:"createdAt"`
 	UpdatedAt   time.Time  `json:"updatedAt"`
@@ -182,6 +192,26 @@ type Recurrence struct {
 // IsRite reports whether the quest recurs.
 func (q *Quest) IsRite() bool { return q.Recurrence != nil }
 
+// RecycleRite advances a rite to its next occurrence instead of finishing it:
+// its muster rolls forward (from the later of now's date and its current
+// muster, so an overdue rite doesn't try to catch up) and it returns to open,
+// never landing in the done/Vault state. Returns false for a non-rite, so the
+// caller completes it normally.
+func (q *Quest) RecycleRite(now time.Time) bool {
+	if !q.IsRite() {
+		return false
+	}
+	base := DateOnly(now)
+	if q.Muster != nil && DateOnly(*q.Muster).After(base) {
+		base = DateOnly(*q.Muster)
+	}
+	next := q.Recurrence.Next(base)
+	q.Muster = &next
+	q.Status = StatusOpen
+	q.CompletedAt = nil
+	return true
+}
+
 // Called reports whether the quest is "called" to Camp as of day — its Muster is
 // on or before day (an overdue muster still counts, rolling forward). False when
 // it has no Muster.
@@ -276,7 +306,7 @@ type Ward struct {
 // Questboard quests are listing-only: no active/done/canceled status
 // applies until they're picked up (moved to a campaign).
 func (q *Quest) InQuestboard() bool {
-	return q.ProjectID == "" && q.BannerID == "" && !q.Vaulted
+	return q.ProjectID == "" && q.AreaID == "" && !q.Vaulted
 }
 
 // ObjectiveProgress returns (done, total) counting only lines that classify

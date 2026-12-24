@@ -52,21 +52,27 @@ type JiraStatus struct {
 	Title  string // issue summary, for the shareable copy-section list
 }
 
-// syncTarget is one quest's linked codes, collected for a sync pass.
+// syncTarget is one linked PR collected for a sync pass. openQuest is true when
+// at least one non-vaulted, not-closed quest links it.
 type syncTarget struct {
-	prCode   string
-	prRepo   string
-	jiraCode string
+	prCode    string
+	prRepo    string
+	openQuest bool
 }
 
 const syncFetchTimeout = 15 * time.Second
 
+// prRateLimitBackoff is how long PR fetches pause after GitHub reports a rate
+// limit; ticks inside the window skip PRs and keep the cached statuses.
+const prRateLimitBackoff = 5 * time.Minute
+
 type syncTickMsg struct{}
 
 type syncResultMsg struct {
-	prs   []PRStatus
-	jira  []JiraStatus
-	runes []RuneStatus
+	prs           []PRStatus
+	jira          []JiraStatus
+	runes         []RuneStatus
+	prRateLimited bool
 }
 
 // syncTick schedules the next sync pass, mirroring transTick.
@@ -82,7 +88,8 @@ func (m *Model) onSyncTick() tea.Cmd {
 	if m.syncing {
 		return rearm
 	}
-	prs, jira := m.collectSyncTargets()
+	allPRs, jira := m.collectSyncTargets()
+	prs := m.duePRTargets(allPRs, time.Now())
 	runes := m.collectRuneKeys()
 	if len(prs) == 0 && len(jira) == 0 && len(runes) == 0 {
 		return rearm
@@ -91,9 +98,34 @@ func (m *Model) onSyncTick() tea.Cmd {
 	return tea.Batch(rearm, runSync(prs, jira, runes, m.ldProject, m.ldEnv), m.maybeStartSpinner())
 }
 
+// duePRTargets narrows a tick's PR targets to the ones worth a GitHub call:
+// none while a rate-limit backoff is active; otherwise every PR not fetched yet
+// this run, plus cached PRs that are still open and linked from an open quest.
+// Merged/closed PRs and PRs only on closed quests keep their cached status.
+func (m *Model) duePRTargets(targets []syncTarget, now time.Time) []syncTarget {
+	if now.Before(m.prBackoffUntil) {
+		return nil
+	}
+	var due []syncTarget
+	for _, t := range targets {
+		st, cached := m.prStatus[t.prCode]
+		switch {
+		case !cached:
+			due = append(due, t)
+		case st.Status == "merged" || st.Status == "closed":
+		case t.openQuest:
+			due = append(due, t)
+		}
+	}
+	return due
+}
+
 // applySyncResult stores a completed pass's results into the caches. It never
 // calls save() — the caches aren't persisted.
 func (m *Model) applySyncResult(msg syncResultMsg) {
+	if msg.prRateLimited {
+		m.prBackoffUntil = time.Now().Add(prRateLimitBackoff)
+	}
 	for _, st := range msg.prs {
 		m.prStatus[st.Code] = st
 	}
@@ -112,18 +144,24 @@ func (m *Model) applySyncResult(msg syncResultMsg) {
 // all quests, so each is fetched at most once per pass. Every quest's whole
 // PRs slice is iterated (a quest can link several).
 func (m *Model) collectSyncTargets() (prs []syncTarget, jira []string) {
-	seenPR := map[string]bool{}
+	prIdx := map[string]int{}
 	seenJira := map[string]bool{}
 	for i := range m.store.Quests {
 		q := &m.store.Quests[i]
 		if m.isVaulted(q) {
 			continue // vaulted quests are silent — keep their links, don't fetch
 		}
+		open := !q.Closed()
 		for _, pr := range q.PRs {
-			if pr.Code != "" && pr.Repo != "" && !seenPR[pr.Code] {
-				seenPR[pr.Code] = true
-				prs = append(prs, syncTarget{prCode: pr.Code, prRepo: pr.Repo})
+			if pr.Code == "" || pr.Repo == "" {
+				continue
 			}
+			if idx, seen := prIdx[pr.Code]; seen {
+				prs[idx].openQuest = prs[idx].openQuest || open
+				continue
+			}
+			prIdx[pr.Code] = len(prs)
+			prs = append(prs, syncTarget{prCode: pr.Code, prRepo: pr.Repo, openQuest: open})
 		}
 		for _, code := range q.JiraCodes {
 			if !seenJira[code] {
@@ -161,13 +199,18 @@ func (m *Model) syncSubsetForCodes(codes []string) (prs []syncTarget, jira []str
 
 // syncNow fires an immediate fetch pass for just the given codes, respecting
 // the in-flight guard — if a pass is already running the codes simply keep
-// showing the fetching glyph until it lands. Returns nil when there's nothing
-// to do (guard held, no matching targets, or integrations off).
+// showing the fetching glyph until it lands. The given PRs are fetched even
+// when cached as merged/closed; during a rate-limit backoff they're left to the
+// first tick after it. Returns nil when there's nothing to do (guard held, no
+// matching targets, or integrations off).
 func (m *Model) syncNow(codes []string) tea.Cmd {
 	if !m.integrationsEnabled || m.syncing || len(codes) == 0 {
 		return nil
 	}
 	prs, jira := m.syncSubsetForCodes(codes)
+	if time.Now().Before(m.prBackoffUntil) {
+		prs = nil
+	}
 	if len(prs) == 0 && len(jira) == 0 {
 		return nil
 	}
@@ -176,18 +219,13 @@ func (m *Model) syncNow(codes []string) tea.Cmd {
 }
 
 // runSync fetches every target's status off the UI goroutine and returns a
-// single syncResultMsg. Errors on individual fetches drop that code from the
-// result (leaving its cache untouched in the Update handler) rather than
-// failing the whole pass.
+// single syncResultMsg. PRs go out as one batched GraphQL query per repo (see
+// fetchPRStatuses); a PR that fails to resolve, like any failed Jira/rune
+// fetch, is dropped from the result, leaving its cache untouched.
 func runSync(prs []syncTarget, jira []string, runes []string, ldProject, ldEnv string) tea.Cmd {
 	return func() tea.Msg {
 		var res syncResultMsg
-		for _, t := range prs {
-			st, ok := fetchPRStatus(t.prCode, t.prRepo)
-			if ok {
-				res.prs = append(res.prs, st)
-			}
-		}
+		res.prs, res.prRateLimited = fetchPRStatuses(prs, prGraphQL)
 		for _, code := range jira {
 			st, ok := fetchJiraStatus(code)
 			if ok {
@@ -212,103 +250,6 @@ type prRollupEntry struct {
 	Status     string `json:"status"`
 	Conclusion string `json:"conclusion"`
 	State      string `json:"state"`
-}
-
-type prRollupResponse struct {
-	StatusCheckRollup []prRollupEntry `json:"statusCheckRollup"`
-	BaseRefName       string          `json:"baseRefName"`
-	HeadRefName       string          `json:"headRefName"`
-	HeadRefOid        string          `json:"headRefOid"`
-	MergedAt          string          `json:"mergedAt"` // RFC3339, empty if not merged
-	State             string          `json:"state"`    // OPEN | MERGED | CLOSED
-	Title             string          `json:"title"`
-	Additions         int             `json:"additions"`
-	Deletions         int             `json:"deletions"`
-	IsDraft           bool            `json:"isDraft"`
-}
-
-type reviewThreadsResponse struct {
-	Data struct {
-		Repository struct {
-			PullRequest struct {
-				ReviewThreads struct {
-					Nodes []struct {
-						IsResolved bool `json:"isResolved"`
-					} `json:"nodes"`
-				} `json:"reviewThreads"`
-				// latestOpinionatedReviews is GitHub's own dedup — the latest
-				// APPROVED/CHANGES_REQUESTED per reviewer (COMMENTED-only reviewers,
-				// like Bugbot, are excluded).
-				LatestOpinionatedReviews struct {
-					Nodes []struct {
-						State string `json:"state"`
-					} `json:"nodes"`
-				} `json:"latestOpinionatedReviews"`
-				ReviewRequests struct {
-					TotalCount int `json:"totalCount"`
-				} `json:"reviewRequests"`
-			} `json:"pullRequest"`
-		} `json:"repository"`
-	} `json:"data"`
-}
-
-func fetchPRStatus(prCode, prRepo string) (PRStatus, bool) {
-	num := strings.TrimPrefix(prCode, "#")
-	owner, repo, ok := splitRepo(prRepo)
-	if !ok {
-		return PRStatus{}, false
-	}
-
-	status, resp, ok := fetchPRCIStatus(prRepo, num)
-	if !ok {
-		return PRStatus{}, false
-	}
-	resolved, total, approvals, reviewersTotal, ok := fetchPRReviews(owner, repo, num)
-	if !ok {
-		return PRStatus{}, false
-	}
-	st := PRStatus{
-		Code:             prCode,
-		Status:           status,
-		CommentsResolved: resolved,
-		CommentsTotal:    total,
-		Approvals:        approvals,
-		ReviewersTotal:   reviewersTotal,
-		BaseRef:          resp.BaseRefName,
-		HeadRef:          resp.HeadRefName,
-		HeadSHA:          resp.HeadRefOid,
-		Title:            resp.Title,
-		Additions:        resp.Additions,
-		Deletions:        resp.Deletions,
-		Draft:            resp.IsDraft,
-	}
-	if resp.MergedAt != "" {
-		if t, err := time.Parse(time.RFC3339, resp.MergedAt); err == nil {
-			st.MergedAt = t
-		}
-	}
-	return st, true
-}
-
-func fetchPRCIStatus(prRepo, num string) (status string, resp prRollupResponse, ok bool) {
-	url := prURL(prRepo, num)
-	out, err := runCmd("gh", "pr", "view", url, "--json", "state,statusCheckRollup,baseRefName,headRefName,headRefOid,mergedAt,title,additions,deletions,isDraft")
-	if err != nil {
-		return "", prRollupResponse{}, false
-	}
-	if err := json.Unmarshal(out, &resp); err != nil {
-		return "", prRollupResponse{}, false
-	}
-	// A merged/closed PR outranks its last CI run — a merged PR showing
-	// "passing" (or a closed one showing whatever its checks were) would read
-	// as still-open work.
-	switch strings.ToUpper(resp.State) {
-	case "MERGED":
-		return "merged", resp, true
-	case "CLOSED":
-		return "closed", resp, true
-	}
-	return collapseRollup(resp.StatusCheckRollup), resp, true
 }
 
 // collapseRollup reduces gh's mixed CheckRun/StatusContext rollup to one of
@@ -336,44 +277,6 @@ func collapseRollup(entries []prRollupEntry) string {
 		return "error"
 	}
 	return "success"
-}
-
-const reviewThreadsQuery = `query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){reviewThreads(first:100){nodes{isResolved}}latestOpinionatedReviews(first:50){nodes{state}}reviewRequests{totalCount}}}}`
-
-// fetchPRReviews returns a PR's comment-thread resolution and its approval
-// tally: resolved/total comment threads, approvals, and reviewersTotal (approvals
-// + changes-requested + still-requested reviewers — the "N/M approved" denominator).
-func fetchPRReviews(owner, repo, num string) (resolved, total, approvals, reviewersTotal int, ok bool) {
-	out, err := runCmd("gh", "api", "graphql",
-		"-f", "query="+reviewThreadsQuery,
-		"-F", "owner="+owner,
-		"-F", "repo="+repo,
-		"-F", "number="+num,
-	)
-	if err != nil {
-		return 0, 0, 0, 0, false
-	}
-	var resp reviewThreadsResponse
-	if err := json.Unmarshal(out, &resp); err != nil {
-		return 0, 0, 0, 0, false
-	}
-	pr := resp.Data.Repository.PullRequest
-	for _, n := range pr.ReviewThreads.Nodes {
-		if n.IsResolved {
-			resolved++
-		}
-	}
-	changesRequested := 0
-	for _, r := range pr.LatestOpinionatedReviews.Nodes {
-		switch r.State {
-		case "APPROVED":
-			approvals++
-		case "CHANGES_REQUESTED":
-			changesRequested++
-		}
-	}
-	reviewersTotal = approvals + changesRequested + pr.ReviewRequests.TotalCount
-	return resolved, len(pr.ReviewThreads.Nodes), approvals, reviewersTotal, true
 }
 
 // --- Jira fetch -----------------------------------------------------------
@@ -623,15 +526,25 @@ func (m *Model) prCommentsCount(code string) string {
 }
 
 // prReviewBadges is the muted, icon-led review summary for a PR: the comment
-// resolution (󰆂 R/T) and, when any reviewer is involved, the approval tally
-// (󰀈 A/M) — icons stand in for the "comments"/"approved" words to save space.
+// resolution (󰆂 R/T) and the approval tally (󰀈 A/M) — icons stand in for the
+// "comments"/"approved" words to save space. Both always show, 0/0 included, so
+// a PR reviewed only with comments (no approvals, no pending requests) still
+// reads 󰀈 0/0 rather than dropping the badge.
 func (m *Model) prReviewBadges(code string) string {
 	st := m.prStatus[code]
-	out := ui.GlyphPRComment + " " + fmt.Sprintf("%d/%d", st.CommentsResolved, st.CommentsTotal)
-	if st.ReviewersTotal > 0 {
-		out += " · " + ui.GlyphPRApproval + " " + fmt.Sprintf("%d/%d", st.Approvals, st.ReviewersTotal)
+	return ui.GlyphPRComment + " " + fmt.Sprintf("%d/%d", st.CommentsResolved, st.CommentsTotal) +
+		" · " + ui.GlyphPRApproval + " " + fmt.Sprintf("%d/%d", st.Approvals, st.ReviewersTotal)
+}
+
+// prStatusLine is the muted status detail shown after a PR's code in both the
+// quest-detail Trails section and the focused Trails room: an optional "draft"
+// lead, the CI word, then the comment/approval badges.
+func (m *Model) prStatusLine(code string) string {
+	s := m.prStatusWord(code)
+	if st, ok := m.prStatus[code]; ok && st.Draft {
+		s = "draft · " + s
 	}
-	return out
+	return s + " · " + m.prReviewBadges(code)
 }
 
 // jiraGlyph is the filling-circle status glyph for a Jira code: a pulsing amber
@@ -759,6 +672,8 @@ func (m *Model) questStatusLabel(q *model.Quest) string {
 		s = "active"
 	case model.StatusDone:
 		s = "done"
+	case model.StatusCanceled:
+		s = "canceled"
 	}
 	if m.isVaulted(q) {
 		s += " · vaulted"
@@ -814,7 +729,7 @@ func (m *Model) focusCodeLines(q *model.Quest, startLn, baseX int) []string {
 	addLink := func(marker, glyph, code, text string, kind linkKind, url string) {
 		li := len(m.focusLinks)
 		x := baseX + gutterW + lipgloss.Width(glyph) + 1
-		// The code (Jira/PR id) reads white like the NPC label and rune keys;
+		// The code (Jira/PR id) reads white like the party member label and rune keys;
 		// only the trailing status word is muted.
 		body := ui.StyleName.Render(code) + "  " + text
 		m.focusCodeSpans = append(m.focusCodeSpans, focusCodeSpan{line: ln, x0: x, x1: x + lipgloss.Width(body), url: url})
@@ -898,8 +813,8 @@ func (m *Model) focusCodeLines(q *model.Quest, startLn, baseX int) []string {
 		}
 		return ui.StyleMuted.Render(noun + " are found in your trails")
 	}
-	// NPCs (pinned agents).
-	sectionHeader(ui.GlyphConnNPC, "NPCs", secNPCs, len(q.AgentWorkspaces), "")
+	// Party (pinned agents).
+	sectionHeader(ui.GlyphConnParty, "Party", secParty, len(q.AgentWorkspaces), "")
 	for _, id := range q.AgentWorkspaces {
 		li := len(m.focusLinks)
 		state := m.agentState(id)
@@ -951,7 +866,7 @@ func (m *Model) focusCodeLines(q *model.Quest, startLn, baseX int) []string {
 			}
 			pr := d.node.link
 			glyph, _ := m.prGlyph(pr.Code)
-			text := ui.StyleMuted.Render(m.prStatusWord(pr.Code) + " · " + m.prReviewBadges(pr.Code))
+			text := ui.StyleMuted.Render(m.prStatusLine(pr.Code))
 			addLink(d.marker, glyph, pr.Code, text, linkPR, prURL(pr.Repo, pr.Code))
 		}
 	}
@@ -1069,7 +984,7 @@ func (m *Model) focusCodeLines(q *model.Quest, startLn, baseX int) []string {
 }
 
 // sigilsHaveHidden reports whether any hideable connection section is currently
-// empty — i.e. there's something for F3 to reveal. NPCs is excluded: it always
+// empty — i.e. there's something for F3 to reveal. Party is excluded: it always
 // shows (its picker is the only way to add an agent).
 func (m *Model) sigilsHaveHidden(q *model.Quest) bool {
 	return len(q.JiraCodes) == 0 || len(m.prStack(q.PRs)) == 0 || len(q.Runes) == 0 ||
@@ -1160,7 +1075,7 @@ const copyTrackSentinel = "\x00copy-track:"
 
 // focusLinkCount is how many navigable link lines the expanded quest view
 // currently has — the "Connections" master toggle, plus (when expanded) each
-// NPC (or the "+ add" affordance), each Scroll, each Trail, the find
+// party member (or the "+ add" affordance), each Scroll, each Trail, the find
 // affordance, each Rune, each Track, each Lookout, and the write-plans /
 // restore affordances. Section headers and paste hints aren't navigable. Used
 // to bound link-cursor movement.
@@ -1179,7 +1094,7 @@ func (m *Model) focusLinkCount(q *model.Quest) int {
 	}
 	// Affordances.
 	if len(q.AgentWorkspaces) == 0 {
-		n++ // the "+ add an NPC" affordance (only when none pinned)
+		n++ // the "+ add a party member" affordance (only when none pinned)
 	}
 	if len(q.Tracks) > 0 {
 		n++ // the "write the Lookout's plans" affordance (only with tracks)

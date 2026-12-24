@@ -21,8 +21,8 @@ func TestCampaignNoteLinkClick(t *testing.T) {
 	short := "docs.google.com/document/d/1Fmbg…/edit"
 	m := &Model{
 		store: &store.Store{
-			Banners: []model.Banner{{ID: "b1", Name: "Platform"}},
-			Projects: []model.Project{{ID: "p1", Name: "Migrate", BannerID: "b1",
+			Areas: []model.Area{{ID: "b1", Name: "Platform"}},
+			Projects: []model.Project{{ID: "p1", Name: "Migrate", AreaID: "b1",
 				Body:      []model.BodyLine{{ID: "n1", Text: "Spec: " + short}},
 				BodyLinks: map[string]string{short: full}}},
 		},
@@ -33,7 +33,7 @@ func TestCampaignNoteLinkClick(t *testing.T) {
 		sectionMaxScroll:  map[string]int{},
 	}
 	m.width, m.height = 120, 40
-	m.hallCursor = cursorTarget{kind: ui.RowProject, projectID: "p1"}
+	m.directoryCursor = cursorTarget{kind: ui.RowProject, projectID: "p1"}
 
 	m.renderTavernView() // populates paneLinkSpans + geometry
 	if len(m.paneLinkSpans) != 1 {

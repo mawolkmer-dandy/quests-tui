@@ -60,13 +60,13 @@ func (m *Model) setNextChapter(p *model.Project, sel string) bool {
 }
 
 // openSagaPicker opens the next-chapter picker for the campaign currently shown
-// in the pane (a RowProject hall selection) — a no-op when no campaign is in
-// view (a room or banner is selected).
+// in the pane (a RowProject directory selection) — a no-op when no campaign is in
+// view (a room or area is selected).
 func (m *Model) openSagaPicker() tea.Cmd {
-	if m.hallCursor.kind != ui.RowProject {
+	if m.directoryCursor.kind != ui.RowProject {
 		return nil
 	}
 	m.commitEdit()
-	m.pushModal(m.sagaPickerModal(m.hallCursor.projectID))
+	m.pushModal(m.sagaPickerModal(m.directoryCursor.projectID))
 	return nil
 }

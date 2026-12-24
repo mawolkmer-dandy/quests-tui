@@ -23,16 +23,9 @@ func appendJiraCode(q *model.Quest, code string) {
 }
 
 // appendPRLink adds ref to q.PRs unless a PR with the same code is already
-// linked. Dedup is by code alone — the same PR number never appears under two
-// repos in practice, and matching on repo too would double-link on a URL
-// rewrite.
+// linked (see model.AppendPRLink).
 func appendPRLink(q *model.Quest, ref model.PRRef) {
-	for _, pr := range q.PRs {
-		if pr.Code == ref.Code {
-			return
-		}
-	}
-	q.PRs = append(q.PRs, model.PRLink{Code: ref.Code, Repo: ref.Repo})
+	model.AppendPRLink(q, ref)
 }
 
 // onFocusLink reports whether the expanded quest view's link cursor is
@@ -79,11 +72,13 @@ func (m *Model) sigilStatusLine(q *model.Quest) string {
 	case linkAddAgent:
 		return keyHint("enter", "add")
 	case linkCopySection:
-		// Found-from-trails section headers also offer a resync (click it, or "r").
+		// A section header copies the whole section on Enter (or "c"). Found-from-
+		// trails headers also resync — on "r" or a click, NOT Enter — so the hint
+		// leads with Enter=copy to make clear Enter no longer resyncs.
 		if isTrailResyncSection(m.focusLinks[m.focusLinkIdx].code) {
-			return joinHints(keyHint("c", "copy all"), keyHint("r", "resync"))
+			return joinHints(keyHint("enter", "copy all"), keyHint("r", "resync"))
 		}
-		return keyHint("c", "copy all")
+		return keyHint("enter", "copy all")
 	case linkTrack:
 		return joinHints(keyHint("enter", "write plans"), keyHint("c", "copy"), keyHint(del, "dismiss"))
 	case linkLookout:
@@ -141,6 +136,9 @@ func (m *Model) handleFocusLinkKey(msg tea.KeyPressMsg, q *model.Quest) (tea.Cmd
 		m.focusLinkConfirmID = ""
 		if msg.String() == "y" {
 			m.removeFocusLink(q, link)
+			if link.kind == linkAgent {
+				return m.hcUnlabelPin(q.ID, link.code), true
+			}
 		}
 		return nil, true
 	}

@@ -24,6 +24,8 @@ var (
 	// dashboardURLRE matches an analytics dashboard URL on one of Dandy's tools
 	// (Amplitude / Fullstory / Hex), captured whole as a quest Lookout.
 	dashboardURLRE = regexp.MustCompile(`https?://[^\s]*(?:amplitude\.com|fullstory\.com|hex\.tech)[^\s]*`)
+	// prRefRE matches a bare PR reference "owner/repo#123", whole string only.
+	prRefRE = regexp.MustCompile(`^([\w.-]+/[\w.-]+)#(\d+)$`)
 )
 
 // LinkRef is one detected link and its short code — the code being what the
@@ -78,6 +80,29 @@ func DetectPRs(text string) []PRRef {
 		refs = append(refs, PRRef{Code: "#" + m[2], Repo: m[1]})
 	}
 	return refs
+}
+
+// ParsePRRef parses a bare "owner/repo#123" reference into a PRRef.
+func ParsePRRef(s string) (PRRef, bool) {
+	m := prRefRE.FindStringSubmatch(s)
+	if m == nil {
+		return PRRef{}, false
+	}
+	return PRRef{Code: "#" + m[2], Repo: m[1]}, true
+}
+
+// AppendPRLink adds ref to q.PRs unless a PR with the same code is already
+// linked, reporting whether it was added. Dedup is by code alone — the same PR
+// number never appears under two repos in practice, and matching on repo too
+// would double-link on a URL rewrite.
+func AppendPRLink(q *Quest, ref PRRef) bool {
+	for _, pr := range q.PRs {
+		if pr.Code == ref.Code {
+			return false
+		}
+	}
+	q.PRs = append(q.PRs, PRLink{Code: ref.Code, Repo: ref.Repo})
+	return true
 }
 
 // DetectLDFlags returns every LaunchDarkly flag key in text, in reading order.

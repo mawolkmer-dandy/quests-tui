@@ -17,24 +17,24 @@ func TestRoundTripPreservesScheduling(t *testing.T) {
 	orig := &Store{
 		Quests: []model.Quest{
 			{
-				ID:       "e1",
-				Title:    "Review PR #123",
-				BannerID: "errands",
-				Muster:   &muster, // a one-off errand mustered for a day
-				Status:   model.StatusOpen,
+				ID:     "e1",
+				Title:  "Review PR #123",
+				AreaID: "errands",
+				Muster: &muster, // a one-off errand mustered for a day
+				Status: model.StatusOpen,
 			},
 			{
 				ID:         "r1",
 				Title:      "Check emails",
-				BannerID:   "errands",
+				AreaID:     "errands",
 				Muster:     &muster,
 				Recurrence: &model.Recurrence{Every: model.RecurDaily, Interval: 1}, // daily rite
 			},
 			{
-				ID:       "r2",
-				Title:    "Update priorities doc",
-				BannerID: "errands",
-				Muster:   &muster,
+				ID:     "r2",
+				Title:  "Update priorities doc",
+				AreaID: "errands",
+				Muster: &muster,
 				Recurrence: &model.Recurrence{ // weekly rite pinned to specific weekdays
 					Every:    model.RecurWeekly,
 					Interval: 2,

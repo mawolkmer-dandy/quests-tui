@@ -3,10 +3,12 @@ package app
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"github.com/mawolkmer-dandy/quests-tui/internal/model"
 	"github.com/mawolkmer-dandy/quests-tui/internal/ui"
 )
 
@@ -19,22 +21,23 @@ import (
 const confirmBtnGap = 3
 
 // openDeleteModal pushes the confirmation dialog for deleting whatever target
-// points at — a banner, campaign, quest, rune, lookout, or track. Returns false
+// points at — an area, campaign, quest, rune, lookout, or track. Returns false
 // (no dialog) when the target isn't a deletable thing.
 func (m *Model) openDeleteModal(target cursorTarget) bool {
 	m.commitEdit() // persist any in-flight rename before the dialog takes over
 	title, body, verb := "", "", "Delete"
+	offerCancel := false
 	switch target.kind {
-	case ui.RowBanner:
-		b := m.findBanner(target.bannerID)
+	case ui.RowArea:
+		b := m.findArea(target.areaID)
 		if b == nil { // synthetic "Unassigned" isn't real
 			return false
 		}
-		title = deleteTitle("Delete", "banner", b.Name)
-		if n := m.bannerContentCount(target.bannerID); n > 0 {
+		title = deleteTitle("Delete", "area", b.Name)
+		if n := m.areaContentCount(target.areaID); n > 0 {
 			body = fmt.Sprintf("Its %s will move to Unassigned — not deleted.", plural(n, "item"))
 		} else {
-			body = "This banner is empty."
+			body = "This area is empty."
 		}
 	case ui.RowProject:
 		p := m.findProject(target.projectID)
@@ -54,6 +57,7 @@ func (m *Model) openDeleteModal(target cursorTarget) bool {
 		if questHasDetails(q) {
 			body = "Its notes will be deleted too."
 		}
+		offerCancel = true // keep-instead: mark it canceled, notes and all
 	case ui.RowRune:
 		title, verb = deleteTitle("Stop watching", "rune", target.runeKey), "Stop watching"
 	case ui.RowLookout:
@@ -63,13 +67,20 @@ func (m *Model) openDeleteModal(target cursorTarget) bool {
 	default:
 		return false
 	}
+	// Delete is always the focused (last) button, so Enter confirms the delete —
+	// consistent whether or not "Cancel quest" is also offered.
+	focus := 1
+	if offerCancel {
+		focus = 2 // Keep / Cancel quest / Delete
+	}
 	m.pushModal(&Modal{
 		Kind:         ModalConfirmDelete,
 		DeleteTarget: target,
 		Title:        title,
 		Body:         body,
 		DeleteVerb:   verb,
-		DeleteFocus:  1, // the delete button is focused so Enter confirms
+		OfferCancel:  offerCancel,
+		DeleteFocus:  focus,
 	})
 	return true
 }
@@ -84,19 +95,19 @@ func deleteTitle(verb, noun, name string) string {
 	return fmt.Sprintf("%s this %s?", verb, noun)
 }
 
-// bannerContentCount is how many top-level things a banner groups — its
+// areaContentCount is how many top-level things an area groups — its
 // campaigns plus its loose quests (quests filed directly under it, not inside a
 // campaign). Quests inside a campaign follow their campaign, so they aren't
 // counted separately.
-func (m *Model) bannerContentCount(id string) int {
+func (m *Model) areaContentCount(id string) int {
 	n := 0
 	for i := range m.store.Projects {
-		if m.store.Projects[i].BannerID == id {
+		if m.store.Projects[i].AreaID == id {
 			n++
 		}
 	}
 	for i := range m.store.Quests {
-		if q := &m.store.Quests[i]; q.BannerID == id && q.ProjectID == "" {
+		if q := &m.store.Quests[i]; q.AreaID == id && q.ProjectID == "" {
 			n++
 		}
 	}
@@ -115,10 +126,10 @@ func (m *Model) executeDelete() tea.Cmd {
 	toast := m.deletedToast(t) // capture the name before the entity is gone
 	m.closeModal()
 	switch t.kind {
-	case ui.RowBanner:
-		// Banners live in the hall (not a pane row); ensureHallCursor relocates
+	case ui.RowArea:
+		// Areas live in the directory (not a pane row); ensureDirectoryCursor relocates
 		// the now-stale selection on the next render.
-		m.deleteBannerByID(t.bannerID)
+		m.deleteAreaByID(t.areaID)
 	case ui.RowProject:
 		m.removeCurrentRow(func() { m.deleteProjectByID(t.projectID) })
 	case ui.RowQuest:
@@ -138,9 +149,9 @@ func (m *Model) executeDelete() tea.Cmd {
 // the entity is still resolvable.
 func (m *Model) deletedToast(t cursorTarget) string {
 	switch t.kind {
-	case ui.RowBanner:
-		if b := m.findBanner(t.bannerID); b != nil {
-			return "Deleted banner" + toastName(b.Name)
+	case ui.RowArea:
+		if b := m.findArea(t.areaID); b != nil {
+			return "Deleted area" + toastName(b.Name)
 		}
 	case ui.RowProject:
 		if p := m.findProject(t.projectID); p != nil {
@@ -169,54 +180,115 @@ func toastName(name string) string {
 	return ""
 }
 
-// updateConfirmDelete handles the dialog's keys: Esc/n cancel, y/d confirm,
-// ←/→/Tab toggle the focused button, Enter activates it.
+// updateConfirmDelete handles the dialog's keys: Esc/n dismiss, d (and y)
+// delete, c cancel the quest (when offered), ←/→/Tab move focus, Enter
+// activates the focused button.
 func (m *Model) updateConfirmDelete(msg tea.KeyPressMsg) tea.Cmd {
 	mod := m.modal
+	btns := mod.confirmBtns()
 	switch {
 	case msg.Code == tea.KeyEsc, msg.String() == "n":
 		m.closeModal()
-	case msg.String() == "y", msg.String() == "d":
+	case msg.String() == "d", msg.String() == "y":
 		return m.executeDelete()
-	case msg.Code == tea.KeyLeft, msg.Code == tea.KeyRight, msg.Code == tea.KeyTab:
-		mod.DeleteFocus ^= 1
-	case msg.Code == tea.KeyEnter:
-		if mod.DeleteFocus == 1 {
-			return m.executeDelete()
+	case mod.OfferCancel && msg.String() == "c":
+		return m.executeCancelQuest()
+	case msg.Code == tea.KeyLeft:
+		if mod.DeleteFocus > 0 {
+			mod.DeleteFocus--
 		}
-		m.closeModal()
+	case msg.Code == tea.KeyRight:
+		if mod.DeleteFocus < len(btns)-1 {
+			mod.DeleteFocus++
+		}
+	case msg.Code == tea.KeyTab:
+		mod.DeleteFocus = (mod.DeleteFocus + 1) % len(btns)
+	case msg.Code == tea.KeyEnter:
+		return m.activateConfirmBtn(btns[mod.DeleteFocus].act)
 	}
 	return nil
 }
 
-// handleConfirmDeleteClick resolves a left-click in the dialog: only a click on
-// the delete button confirms; a click on Cancel, the backdrop, or anywhere else
-// cancels — so a stray click can never delete.
+// activateConfirmBtn runs the action a confirm-dialog button triggers.
+func (m *Model) activateConfirmBtn(act confirmAct) tea.Cmd {
+	switch act {
+	case actDelete:
+		return m.executeDelete()
+	case actCancelQuest:
+		return m.executeCancelQuest()
+	default:
+		m.closeModal()
+		return nil
+	}
+}
+
+// handleConfirmDeleteClick resolves a left-click in the dialog: a click on a
+// button runs that button's action; a click on the backdrop or anywhere else
+// dismisses — so a stray click can never delete.
 func (m *Model) handleConfirmDeleteClick(msg tea.MouseClickMsg) tea.Cmd {
 	mouse := msg.Mouse()
-	if mouse.Button == tea.MouseLeft && mouse.Y == m.confirmBtnRow &&
-		mouse.X >= m.confirmDeleteX0 && mouse.X < m.confirmDeleteX1 {
-		return m.executeDelete()
+	if mouse.Button == tea.MouseLeft && mouse.Y == m.confirmBtnRow {
+		btns := m.modal.confirmBtns()
+		for i, ext := range m.confirmBtnX {
+			if i < len(btns) && mouse.X >= ext[0] && mouse.X < ext[1] {
+				return m.activateConfirmBtn(btns[i].act)
+			}
+		}
 	}
 	m.closeModal()
 	return nil
 }
 
-// confirmButtons renders the "Cancel" / "<verb>" pills, the focused one filled
-// (Delete in the important/red hue). Returns the pill row (no outer padding — the
-// caller right-aligns it) plus each pill's display width for click mapping.
-func confirmButtons(verb string, focus int) (core string, cancelW, deleteW int) {
-	cancel := "  Cancel  "
-	del := "  " + verb + "  "
-	cancelStyle := lipgloss.NewStyle().Foreground(ui.ColorSelected).Reverse(true)
-	delStyle := lipgloss.NewStyle().Foreground(ui.ColorImportant)
-	if focus == 0 {
-		cancelStyle = lipgloss.NewStyle().Bold(true).Reverse(true)
-	} else {
-		delStyle = lipgloss.NewStyle().Bold(true).Reverse(true).Foreground(ui.ColorImportant)
+// confirmButtonsRender renders the dialog's pill row in order, the focused one
+// filled; Delete carries the important/red hue, the keep/cancel pills a neutral
+// selected tone. Returns the row (no outer padding — the caller right-aligns it)
+// plus each pill's display width, in order, for click mapping.
+func confirmButtonsRender(btns []confirmBtn, focus int) (core string, widths []int) {
+	parts := make([]string, len(btns))
+	widths = make([]int, len(btns))
+	for i, btn := range btns {
+		label := "  " + btn.label + "  "
+		widths[i] = lipgloss.Width(label)
+		focused := i == focus
+		var st lipgloss.Style
+		switch {
+		case btn.act == actDelete && focused:
+			st = lipgloss.NewStyle().Bold(true).Reverse(true).Foreground(ui.ColorImportant)
+		case btn.act == actDelete:
+			st = lipgloss.NewStyle().Foreground(ui.ColorImportant)
+		case focused:
+			st = lipgloss.NewStyle().Bold(true).Reverse(true)
+		case btn.act == actDismiss:
+			st = lipgloss.NewStyle().Foreground(ui.ColorSelected).Reverse(true)
+		default: // unfocused "Cancel quest"
+			st = lipgloss.NewStyle().Foreground(ui.ColorSelected)
+		}
+		parts[i] = st.Render(label)
 	}
-	core = cancelStyle.Render(cancel) + strings.Repeat(" ", confirmBtnGap) + delStyle.Render(del)
-	return core, lipgloss.Width(cancel), lipgloss.Width(del)
+	return strings.Join(parts, strings.Repeat(" ", confirmBtnGap)), widths
+}
+
+// executeCancelQuest withdraws the quest the dialog targets: it stays, keeping
+// its notes (the "why"), but moves to the terminal canceled state — closing the
+// dialog and sinking the quest to the bottom of its list like a done one.
+func (m *Model) executeCancelQuest() tea.Cmd {
+	mod := m.modal
+	if mod == nil || mod.Kind != ModalConfirmDelete {
+		return nil
+	}
+	q := m.findQuest(mod.DeleteTarget.questID)
+	m.closeModal()
+	if q == nil {
+		return nil
+	}
+	before := ui.SortBucket(*q)
+	now := time.Now()
+	q.Status = model.StatusCanceled
+	q.CompletedAt = &now
+	q.UpdatedAt = now
+	m.reslotIfTierChanged(q.ID, before)
+	m.save()
+	return m.showClipboardToastText("Canceled quest" + toastName(q.Title))
 }
 
 // plural renders "1 quest" / "3 quests" — a small count with a pluralized noun.

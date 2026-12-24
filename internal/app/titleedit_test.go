@@ -41,14 +41,48 @@ func TestTitleEditQuest(t *testing.T) {
 	}
 }
 
-func TestTitleEditCancelKeepsOld(t *testing.T) {
-	st := &store.Store{Quests: []model.Quest{{ID: "q1", Title: "Keep me"}}}
+func TestTitleEditEscSavesAndGoesBack(t *testing.T) {
+	st := &store.Store{Quests: []model.Quest{{ID: "q1", Title: "Old"}}}
 	m := &Model{store: st, modal: &Modal{Kind: ModalQuestDetail, QuestID: "q1"}}
 	m.beginTitleEdit()
-	typeText(m, " junk")
-	m.cancelTitleEdit()
-	if got := m.findQuest("q1").Title; got != "Keep me" {
-		t.Fatalf("title = %q, want unchanged %q", got, "Keep me")
+	typeText(m, " renamed")
+	m.updateModal(tea.KeyPressMsg{Code: tea.KeyEsc})
+	if got := m.findQuest("q1").Title; got != "Old renamed" {
+		t.Fatalf("title = %q, want %q", got, "Old renamed")
+	}
+	if m.titleEditor != nil {
+		t.Fatal("Esc left the title editor open")
+	}
+	if m.modal != nil {
+		t.Fatal("Esc did not return to the list")
+	}
+}
+
+func TestDetailRenameSurvivesListNavigation(t *testing.T) {
+	st := &store.Store{Quests: []model.Quest{{ID: "q1", Title: "Old"}}}
+	m := &Model{store: st}
+	m.setCursor(ui.Row{Kind: ui.RowQuest, QuestID: "q1"})
+	m.modal = &Modal{Kind: ModalQuestDetail, QuestID: "q1"}
+	m.beginTitleEdit()
+	typeText(m, " renamed")
+	m.updateModal(tea.KeyPressMsg{Code: tea.KeyEsc})
+	if m.editor == nil || m.editor.Value() != "Old renamed" {
+		t.Fatalf("list row editor not refreshed: %+v", m.editor)
+	}
+	m.commitEdit()
+	if got := m.findQuest("q1").Title; got != "Old renamed" {
+		t.Fatalf("moving in the list reverted the rename: %q", got)
+	}
+}
+
+func TestCloseModalSavesOpenTitleEdit(t *testing.T) {
+	st := &store.Store{Quests: []model.Quest{{ID: "q1", Title: "Old"}}}
+	m := &Model{store: st, modal: &Modal{Kind: ModalQuestDetail, QuestID: "q1"}}
+	m.beginTitleEdit()
+	typeText(m, " renamed")
+	m.closeModal()
+	if got := m.findQuest("q1").Title; got != "Old renamed" {
+		t.Fatalf("title = %q, want %q", got, "Old renamed")
 	}
 }
 

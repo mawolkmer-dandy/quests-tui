@@ -18,8 +18,8 @@ func TestCtrlPPriorityAndCtrlFSearch(t *testing.T) {
 	newM := func() *Model {
 		return &Model{
 			store: &store.Store{
-				Banners:  []model.Banner{{ID: "b1", Name: "Platform"}},
-				Projects: []model.Project{{ID: "p1", Name: "Migrate", BannerID: "b1"}},
+				Areas:    []model.Area{{ID: "b1", Name: "Platform"}},
+				Projects: []model.Project{{ID: "p1", Name: "Migrate", AreaID: "b1"}},
 				Quests:   []model.Quest{{ID: "q", Title: "T", ProjectID: "p1"}},
 			},
 			path:              filepath.Join(t.TempDir(), "data.json"),
@@ -31,7 +31,7 @@ func TestCtrlPPriorityAndCtrlFSearch(t *testing.T) {
 
 	// Ctrl+P on a quest → cycles priority, no modal.
 	m := newM()
-	m.hallFocus = false
+	m.directoryFocus = false
 	m.cursor = cursorTarget{kind: ui.RowQuest, questID: "q"}
 	m.handleKey(tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl})
 	if m.modal != nil {
@@ -43,8 +43,8 @@ func TestCtrlPPriorityAndCtrlFSearch(t *testing.T) {
 
 	// Ctrl+F → opens the Search modal.
 	m2 := newM()
-	m2.hallFocus = true
-	m2.hallCursor = cursorTarget{kind: ui.RowBanner, bannerID: "b1"}
+	m2.directoryFocus = true
+	m2.directoryCursor = cursorTarget{kind: ui.RowArea, areaID: "b1"}
 	m2.handleKey(tea.KeyPressMsg{Code: 'f', Mod: tea.ModCtrl})
 	if m2.modal == nil || m2.modal.Kind != ModalProjectPicker || !m2.modal.Jump {
 		t.Fatalf("Ctrl+F should open the Search modal, got %+v", m2.modal)

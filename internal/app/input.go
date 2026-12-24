@@ -24,7 +24,7 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		m.commitEdit()
 		m.pushModal(helpModal())
 		return nil
-	// Ctrl+F is Search — the unified fuzzy finder over rooms, banners, campaigns,
+	// Ctrl+F is Search — the unified fuzzy finder over rooms, areas, campaigns,
 	// and quests (replaces the old inline filter bar and the jump modal).
 	case m.inTavern() && key.Matches(msg, Keys.Search):
 		m.commitEdit()
@@ -56,52 +56,52 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	// Ctrl+L links the current campaign to its next saga chapter.
 	case m.inTavern() && msg.String() == "ctrl+l":
 		return m.openSagaPicker()
-	// Ctrl+1 / Ctrl+2 move focus between the sidebar (hall) and the content pane.
+	// Ctrl+1 / Ctrl+2 move focus between the sidebar (directory) and the content pane.
 	case m.inTavern() && msg.String() == "ctrl+1":
-		m.returnToHall()
+		m.returnToDirectory()
 		return nil
 	case m.inTavern() && msg.String() == "ctrl+2":
 		m.diveIntoPane()
 		return nil
-	// Ctrl+N is "new": a Banner from the hall, a contextual sibling in the pane.
+	// Ctrl+N is "new": an Area from the directory, a contextual sibling in the pane.
 	case m.inTavern() && msg.String() == "ctrl+n":
-		if m.hallFocus {
-			return m.newBannerFromHall()
+		if m.directoryFocus {
+			return m.newAreaFromDirectory()
 		}
 		return m.contextualCreate()
-	// Tavern hall (master-detail): ↑↓ move the selection, Tab/→ dive into the
+	// Tavern directory (master-detail): ↑↓ move the selection, Tab/→ dive into the
 	// pane (navigation), Enter adds a campaign in the current area.
-	case m.inTavern() && m.hallFocus && key.Matches(msg, Keys.Up):
-		m.moveHallCursor(-1)
+	case m.inTavern() && m.directoryFocus && key.Matches(msg, Keys.Up):
+		m.moveDirectoryCursor(-1)
 		return nil
-	case m.inTavern() && m.hallFocus && key.Matches(msg, Keys.Down):
-		m.moveHallCursor(1)
+	case m.inTavern() && m.directoryFocus && key.Matches(msg, Keys.Down):
+		m.moveDirectoryCursor(1)
 		return nil
-	// Shift+↑/↓ reorders the selected banner in the sidebar (like reordering
+	// Shift+↑/↓ reorders the selected area in the sidebar (like reordering
 	// quests/campaigns in the pane).
-	case m.inTavern() && m.hallFocus && m.hallCursor.kind == ui.RowBanner && key.Matches(msg, Keys.MoveUp):
-		m.moveBanner(-1)
+	case m.inTavern() && m.directoryFocus && m.directoryCursor.kind == ui.RowArea && key.Matches(msg, Keys.MoveUp):
+		m.moveArea(-1)
 		return nil
-	case m.inTavern() && m.hallFocus && m.hallCursor.kind == ui.RowBanner && key.Matches(msg, Keys.MoveDown):
-		m.moveBanner(1)
+	case m.inTavern() && m.directoryFocus && m.directoryCursor.kind == ui.RowArea && key.Matches(msg, Keys.MoveDown):
+		m.moveArea(1)
 		return nil
-	// Ctrl+P cycles a campaign's priority from the hall (it works on a quest in
-	// the pane via handleRowKey; the hall selection isn't the pane cursor).
-	case m.inTavern() && m.hallFocus && m.hallCursor.kind == ui.RowProject && key.Matches(msg, Keys.ToggleImportant):
-		m.cycleProjectPriority(m.hallCursor.projectID)
+	// Ctrl+P cycles a campaign's priority from the directory (it works on a quest in
+	// the pane via handleRowKey; the directory selection isn't the pane cursor).
+	case m.inTavern() && m.directoryFocus && m.directoryCursor.kind == ui.RowProject && key.Matches(msg, Keys.ToggleImportant):
+		m.cycleProjectPriority(m.directoryCursor.projectID)
 		return nil
-	case m.inTavern() && m.hallFocus && (key.Matches(msg, Keys.Tab) || key.Matches(msg, Keys.Right)):
+	case m.inTavern() && m.directoryFocus && (key.Matches(msg, Keys.Tab) || key.Matches(msg, Keys.Right)):
 		m.diveIntoPane()
 		return nil
-	case m.inTavern() && m.hallFocus && key.Matches(msg, Keys.Enter):
-		return m.hallCreate()
-	// Ctrl+X in the hall confirms deleting whatever's selected there — a banner
+	case m.inTavern() && m.directoryFocus && key.Matches(msg, Keys.Enter):
+		return m.directoryCreate()
+	// Ctrl+X in the directory confirms deleting whatever's selected there — an area
 	// (its campaigns/loose quests survive, ungrouped) or a campaign — acting on
-	// the hall selection, not the pane cursor beneath it.
-	case m.inTavern() && m.hallFocus && key.Matches(msg, Keys.Delete):
-		m.openDeleteModal(m.hallCursor)
+	// the directory selection, not the pane cursor beneath it.
+	case m.inTavern() && m.directoryFocus && key.Matches(msg, Keys.Delete):
+		m.openDeleteModal(m.directoryCursor)
 		return nil
-	case m.inTavern() && !m.hallFocus && msg.Code == tea.KeyEsc:
+	case m.inTavern() && !m.directoryFocus && msg.Code == tea.KeyEsc:
 		m.escFromPane()
 		return nil
 	case key.Matches(msg, Keys.Up):
@@ -120,8 +120,8 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 			delta = -1
 		}
 		step := m.moveCursor
-		if m.inTavern() && m.hallFocus {
-			step = m.moveHallCursor
+		if m.inTavern() && m.directoryFocus {
+			step = m.moveDirectoryCursor
 		}
 		for i := 0; i < half; i++ {
 			step(delta)
@@ -404,13 +404,13 @@ func (m *Model) swapQuests(idA, idB string) {
 // moveProject swaps the current campaign with the nearest campaign in the
 // given direction that shares its archived state (campaigns and archived
 // campaigns render in separate, non-interleaved lists).
-// moveBanner swaps the hall-selected banner with its neighbor (delta -1/+1) in
+// moveArea swaps the directory-selected area with its neighbor (delta -1/+1) in
 // the sidebar order, keeping the selection on it. A no-op on the synthetic
-// "Unassigned" area (not a real banner) or at either end.
-func (m *Model) moveBanner(delta int) {
+// "Unassigned" area (not a real area) or at either end.
+func (m *Model) moveArea(delta int) {
 	idx := -1
-	for i := range m.store.Banners {
-		if m.store.Banners[i].ID == m.hallCursor.bannerID {
+	for i := range m.store.Areas {
+		if m.store.Areas[i].ID == m.directoryCursor.areaID {
 			idx = i
 			break
 		}
@@ -419,12 +419,12 @@ func (m *Model) moveBanner(delta int) {
 		return
 	}
 	j := idx + delta
-	if j < 0 || j >= len(m.store.Banners) {
+	if j < 0 || j >= len(m.store.Areas) {
 		return
 	}
-	m.store.Banners[idx], m.store.Banners[j] = m.store.Banners[j], m.store.Banners[idx]
+	m.store.Areas[idx], m.store.Areas[j] = m.store.Areas[j], m.store.Areas[idx]
 	m.save()
-	m.cursorMoved = true // keep the hall scroll following the moved banner
+	m.cursorMoved = true // keep the directory scroll following the moved area
 }
 
 func (m *Model) moveProject(delta int) {
@@ -463,9 +463,9 @@ func (m *Model) toggleReveal() {
 	switch m.cursor.kind {
 	case ui.RowProject:
 		m.collapsedProjects[m.cursor.projectID] = !m.collapsedProjects[m.cursor.projectID]
-	case ui.RowBanner:
-		// Banners fold their campaigns; reuse collapsedProjects keyed by banner ID.
-		m.collapsedProjects[m.cursor.bannerID] = !m.collapsedProjects[m.cursor.bannerID]
+	case ui.RowArea:
+		// Areas fold their campaigns; reuse collapsedProjects keyed by area ID.
+		m.collapsedProjects[m.cursor.areaID] = !m.collapsedProjects[m.cursor.areaID]
 	case ui.RowSection:
 		m.collapsedSections[m.cursor.section] = !m.collapsedSections[m.cursor.section]
 		m.saveLayoutConfig()
@@ -484,7 +484,7 @@ func (m *Model) toggleReveal() {
 func (m *Model) handleReveal() tea.Cmd {
 	// Tab is navigation in the Tavern: a campaign row (or a saga chapter link)
 	// drills into that campaign's view.
-	if m.inTavern() && !m.hallFocus && (m.cursor.kind == ui.RowProject || m.cursor.kind == ui.RowSagaLink) {
+	if m.inTavern() && !m.directoryFocus && (m.cursor.kind == ui.RowProject || m.cursor.kind == ui.RowSagaLink) {
 		m.drillIntoCampaign(m.cursor.projectID)
 		return nil
 	}
@@ -515,7 +515,7 @@ func (m *Model) handleReveal() tea.Cmd {
 	case ui.RowSection, ui.RowLabel:
 		m.commitEdit()
 		section := m.cursor.section
-		if m.cursor.kind == ui.RowLabel { // the "Campaigns" banner
+		if m.cursor.kind == ui.RowLabel { // the "Campaigns" area
 			section = "campaigns"
 		}
 		m.pushModal(sectionDetailModal(section))
@@ -548,7 +548,7 @@ func (m *Model) handleEnter() tea.Cmd {
 	// (Tab is navigation now). Contextual: a quest next to a quest, a campaign
 	// next to a campaign, matching the group's status. A saga chapter link is
 	// navigation, not a row to add beside — Enter drills into it.
-	if m.modal == nil && m.inTavern() && !m.hallFocus {
+	if m.modal == nil && m.inTavern() && !m.directoryFocus {
 		if m.cursor.kind == ui.RowSagaLink {
 			m.drillIntoCampaign(m.cursor.projectID)
 			return nil
@@ -566,16 +566,16 @@ func (m *Model) handleEnter() tea.Cmd {
 
 	switch row.Kind {
 	case ui.RowNewProject:
-		p := model.Project{ID: store.NewID(), Name: "", BannerID: row.BannerID}
+		p := model.Project{ID: store.NewID(), Name: "", AreaID: row.AreaID}
 		m.store.Projects = append(m.store.Projects, p)
 		m.save()
 		m.setCursor(ui.Row{Kind: ui.RowProject, ProjectID: p.ID})
 
-	case ui.RowNewBanner:
-		b := model.Banner{ID: store.NewID(), Name: ""}
-		m.store.Banners = append(m.store.Banners, b)
+	case ui.RowNewArea:
+		b := model.Area{ID: store.NewID(), Name: ""}
+		m.store.Areas = append(m.store.Areas, b)
 		m.save()
-		m.setCursor(ui.Row{Kind: ui.RowBanner, BannerID: b.ID})
+		m.setCursor(ui.Row{Kind: ui.RowArea, AreaID: b.ID})
 
 	case ui.RowNewQuest:
 		if row.ProjectID != "" {
@@ -586,17 +586,17 @@ func (m *Model) handleEnter() tea.Cmd {
 			m.collapsedProjects[row.ProjectID] = false
 		}
 		q := m.newQuestUnder(row.ProjectID, model.StatusOpen)
-		if row.ProjectID == "" && row.BannerID != "" {
-			// A loose quest lives directly under a banner (ongoing area work).
+		if row.ProjectID == "" && row.AreaID != "" {
+			// A loose quest lives directly under an area (ongoing area work).
 			if nq := m.findQuest(q.ID); nq != nil {
-				nq.BannerID = row.BannerID
+				nq.AreaID = row.AreaID
 				m.save()
 			}
-			m.collapsedProjects[row.BannerID] = false // keep the banner open
+			m.collapsedProjects[row.AreaID] = false // keep the area open
 		}
 		m.setCursor(ui.Row{Kind: ui.RowQuest, ProjectID: q.ProjectID, QuestID: q.ID})
 
-	case ui.RowProject, ui.RowSection, ui.RowVaultHeader, ui.RowBanner:
+	case ui.RowProject, ui.RowSection, ui.RowVaultHeader, ui.RowArea:
 		m.toggleReveal()
 
 	case ui.RowTrailQuest, ui.RowRuneQuest, ui.RowLookoutQuest:
@@ -623,10 +623,10 @@ func (m *Model) handleEnter() tea.Cmd {
 		if q == nil || m.isVaulted(q) {
 			return nil
 		}
-		// Inherit the context of the row Enter was pressed on, but never
-		// inherit Done — a brand new quest is never already finished.
+		// Inherit the context of the row Enter was pressed on, but never inherit a
+		// closed status — a brand new quest is never already finished or withdrawn.
 		status := q.Status
-		if status == model.StatusDone {
+		if q.Closed() {
 			status = model.StatusOpen
 		}
 		newQ := m.newQuestUnder(q.ProjectID, status)
@@ -650,37 +650,37 @@ func (m *Model) isVaulted(q *model.Quest) bool {
 }
 
 // contextualCreate adds a new sibling below the cursor in a Tavern pane — a
-// quest next to a quest (same campaign/loose banner, inheriting active/open), a
+// quest next to a quest (same campaign/loose area, inheriting active/open), a
 // campaign next to a campaign, a quest on a campaign's header, a campaign on a
-// banner's header. Both Enter and Ctrl+N use it; the new row opens for naming.
+// area's header. Both Enter and Ctrl+N use it; the new row opens for naming.
 func (m *Model) contextualCreate() tea.Cmd {
 	m.commitEdit()
 	switch m.cursor.kind {
 	case ui.RowQuest, ui.RowNewQuest:
 		return m.createSiblingQuest()
 	case ui.RowNewProject:
-		m.createCampaignInPane(m.cursor.bannerID)
+		m.createCampaignInPane(m.cursor.areaID)
 	case ui.RowProject:
-		if m.hallCursor.kind == ui.RowProject && m.cursor.projectID == m.hallCursor.projectID {
+		if m.directoryCursor.kind == ui.RowProject && m.cursor.projectID == m.directoryCursor.projectID {
 			// The campaign-view header → add a (new, inactive) quest to it.
 			nq := m.newQuestUnder(m.cursor.projectID, model.StatusOpen)
 			m.setCursor(ui.Row{Kind: ui.RowQuest, ProjectID: m.cursor.projectID, QuestID: nq.ID, Bare: true})
 		} else if p := m.findProject(m.cursor.projectID); p != nil {
-			m.createCampaignInPane(p.BannerID)
+			m.createCampaignInPane(p.AreaID)
 		}
-	case ui.RowBanner:
-		m.createCampaignInPane(m.cursor.bannerID)
+	case ui.RowArea:
+		m.createCampaignInPane(m.cursor.areaID)
 	case ui.RowSection:
 		if m.cursor.section == "inbox" {
 			nq := m.newQuestUnder("", model.StatusOpen)
 			m.setCursor(ui.Row{Kind: ui.RowQuest, QuestID: nq.ID, Bare: true})
 		}
 	case ui.RowDayHeader: // the "Later" divider
-		if m.hallCursor.kind == ui.RowProject {
-			nq := m.newQuestUnder(m.hallCursor.projectID, model.StatusOpen)
-			m.setCursor(ui.Row{Kind: ui.RowQuest, ProjectID: m.hallCursor.projectID, QuestID: nq.ID, Bare: true})
-		} else if m.hallCursor.kind == ui.RowBanner {
-			m.createCampaignInPane(m.hallCursor.bannerID)
+		if m.directoryCursor.kind == ui.RowProject {
+			nq := m.newQuestUnder(m.directoryCursor.projectID, model.StatusOpen)
+			m.setCursor(ui.Row{Kind: ui.RowQuest, ProjectID: m.directoryCursor.projectID, QuestID: nq.ID, Bare: true})
+		} else if m.directoryCursor.kind == ui.RowArea {
+			m.createCampaignInPane(m.directoryCursor.areaID)
 		}
 	case ui.RowVaultHeader:
 		m.toggleReveal()
@@ -689,27 +689,27 @@ func (m *Model) contextualCreate() tea.Cmd {
 }
 
 // createSiblingQuest adds a quest next to the cursor quest (or on a "+ New Quest"
-// row) — same campaign or loose banner, inheriting its active/open status.
+// row) — same campaign or loose area, inheriting its active/open status.
 func (m *Model) createSiblingQuest() tea.Cmd {
-	projectID, bannerID, status := "", "", model.StatusOpen
+	projectID, areaID, status := "", "", model.StatusOpen
 	switch m.cursor.kind {
 	case ui.RowQuest:
 		q := m.findQuest(m.cursor.questID)
 		if q == nil {
 			return nil
 		}
-		projectID, bannerID, status = q.ProjectID, q.BannerID, q.Status
-		if status == model.StatusDone {
+		projectID, areaID, status = q.ProjectID, q.AreaID, q.Status
+		if q.Closed() {
 			status = model.StatusOpen
 		}
 	case ui.RowNewQuest:
 		// "+ add quest" adds an inactive (open) quest — you take it up later.
-		projectID, bannerID = m.cursor.projectID, m.cursor.bannerID
+		projectID, areaID = m.cursor.projectID, m.cursor.areaID
 	}
 	nq := m.newQuestUnder(projectID, status)
-	if projectID == "" && bannerID != "" {
+	if projectID == "" && areaID != "" {
 		if x := m.findQuest(nq.ID); x != nil {
-			x.BannerID = bannerID
+			x.AreaID = areaID
 			m.save()
 		}
 	}
@@ -717,68 +717,68 @@ func (m *Model) createSiblingQuest() tea.Cmd {
 	return nil
 }
 
-// createCampaignInPane adds a campaign under bannerID and drops the pane cursor
+// createCampaignInPane adds a campaign under areaID and drops the pane cursor
 // on it to name it. Under the pinned Errands area, which holds no campaigns, it
 // adds a loose quest instead.
-func (m *Model) createCampaignInPane(bannerID string) {
-	if bannerID == errandsBanner {
-		m.createLooseQuestInPane(bannerID)
+func (m *Model) createCampaignInPane(areaID string) {
+	if areaID == errandsArea {
+		m.createLooseQuestInPane(areaID)
 		return
 	}
-	np := model.Project{ID: store.NewID(), Name: "", BannerID: bannerID}
+	np := model.Project{ID: store.NewID(), Name: "", AreaID: areaID}
 	m.store.Projects = append(m.store.Projects, np)
 	m.save()
 	m.setCursor(ui.Row{Kind: ui.RowProject, ProjectID: np.ID})
 }
 
-// createLooseQuestInPane adds an open loose quest directly under a banner (no
+// createLooseQuestInPane adds an open loose quest directly under an area (no
 // campaign) and drops the pane cursor on it to name it.
-func (m *Model) createLooseQuestInPane(bannerID string) {
+func (m *Model) createLooseQuestInPane(areaID string) {
 	nq := m.newQuestUnder("", model.StatusOpen)
 	if x := m.findQuest(nq.ID); x != nil {
-		x.BannerID = bannerID
+		x.AreaID = areaID
 		m.save()
 	}
 	m.setCursor(ui.Row{Kind: ui.RowQuest, QuestID: nq.ID, Bare: true})
 }
 
-// hallCreate (hall Enter) adds a campaign in the current area and dives into it
+// directoryCreate (directory Enter) adds a campaign in the current area and dives into it
 // to name it; on a "+ New" affordance it creates as before.
-func (m *Model) hallCreate() tea.Cmd {
+func (m *Model) directoryCreate() tea.Cmd {
 	m.commitEdit()
-	switch m.hallCursor.kind {
-	case ui.RowNewBanner, ui.RowNewProject:
-		return m.activateHallEntry()
-	case ui.RowBanner:
-		return m.createCampaignFromHall(m.hallCursor.bannerID)
+	switch m.directoryCursor.kind {
+	case ui.RowNewArea, ui.RowNewProject:
+		return m.activateDirectoryEntry()
+	case ui.RowArea:
+		return m.createCampaignFromDirectory(m.directoryCursor.areaID)
 	case ui.RowProject:
-		if p := m.findProject(m.hallCursor.projectID); p != nil {
-			return m.createCampaignFromHall(p.BannerID)
+		if p := m.findProject(m.directoryCursor.projectID); p != nil {
+			return m.createCampaignFromDirectory(p.AreaID)
 		}
 	}
 	return nil
 }
 
-func (m *Model) createCampaignFromHall(bannerID string) tea.Cmd {
-	if bannerID == errandsBanner {
+func (m *Model) createCampaignFromDirectory(areaID string) tea.Cmd {
+	if areaID == errandsArea {
 		// Errands hold quests, not campaigns — dive into its pane and add a quest.
 		m.diveIntoPane()
-		m.createLooseQuestInPane(bannerID)
+		m.createLooseQuestInPane(areaID)
 		return nil
 	}
-	np := model.Project{ID: store.NewID(), Name: "", BannerID: bannerID}
+	np := model.Project{ID: store.NewID(), Name: "", AreaID: areaID}
 	m.store.Projects = append(m.store.Projects, np)
 	m.save()
-	m.hallCursor = cursorTarget{kind: ui.RowProject, projectID: np.ID}
+	m.directoryCursor = cursorTarget{kind: ui.RowProject, projectID: np.ID}
 	m.diveIntoPane() // land on the new campaign's header to name it
 	return nil
 }
 
-// newBannerFromHall (Ctrl+N in the hall) creates a Banner and dives in to name it.
-func (m *Model) newBannerFromHall() tea.Cmd {
+// newAreaFromDirectory (Ctrl+N in the directory) creates an Area and dives in to name it.
+func (m *Model) newAreaFromDirectory() tea.Cmd {
 	m.commitEdit()
-	m.hallCursor = cursorTarget{kind: ui.RowNewBanner}
-	return m.activateHallEntry()
+	m.directoryCursor = cursorTarget{kind: ui.RowNewArea}
+	return m.activateDirectoryEntry()
 }
 
 func (m *Model) newQuestUnder(projectID string, status model.QuestStatus) model.Quest {
@@ -854,7 +854,7 @@ func questHasDetails(q *model.Quest) bool {
 // either on a vaulted quest shows a brief inline warning instead of just
 // silently doing nothing.
 // toggleCampaignDone marks a campaign done (done-styled) or reopens it. It stays
-// in the hall either way — sending it to the Vault is a separate, manual Ctrl+V
+// in the directory either way — sending it to the Vault is a separate, manual Ctrl+V
 // (toggleVault), same as a quest. Archived campaigns are left alone.
 func (m *Model) toggleCampaignDone(projectID string) tea.Cmd {
 	p := m.findProject(projectID)
@@ -882,7 +882,7 @@ func (m *Model) toggleDone() tea.Cmd {
 		return m.completeVenture()
 	}
 	if m.cursor.kind == ui.RowProject {
-		return m.toggleCampaignDone(m.cursor.projectID) // mark done; it stays in the hall
+		return m.toggleCampaignDone(m.cursor.projectID) // mark done; it stays in the directory
 	}
 	if m.cursor.kind != ui.RowQuest {
 		return nil
@@ -1138,21 +1138,21 @@ func (m *Model) openProjectPicker() {
 			return
 		}
 		// Pre-select the quest's current home — its campaign, or its area (a loose
-		// quest under a banner) via the bannerMoveTarget sentinel.
+		// quest under an area) via the areaMoveTarget sentinel.
 		current := q.ProjectID
-		if current == "" && q.BannerID != "" {
-			current = bannerMoveTarget + q.BannerID
+		if current == "" && q.AreaID != "" {
+			current = areaMoveTarget + q.AreaID
 		}
 		mod := projectPickerModal(m.store, q.ID, current, false)
 		mod.SourceRowIdx = srcIdx
 		m.pushModal(mod)
 	case ui.RowProject:
-		// On a campaign, "move to…" picks its Banner (Area) instead.
+		// On a campaign, "move to…" picks its Area instead.
 		p := m.findProject(m.cursor.projectID)
 		if p == nil {
 			return
 		}
-		mod := bannerPickerModal(m.store, p.ID, p.BannerID)
+		mod := areaPickerModal(m.store, p.ID, p.AreaID)
 		mod.SourceRowIdx = srcIdx
 		m.pushModal(mod)
 	}
@@ -1188,30 +1188,30 @@ func (m *Model) deleteProjectByID(id string) {
 	m.save()
 }
 
-// deleteBannerByID removes a banner, ungrouping its campaigns and loose quests
+// deleteAreaByID removes an area, ungrouping its campaigns and loose quests
 // (their work survives — campaigns fall back to Unassigned, loose quests to the
 // Questboard) rather than deleting them. Returns how many items were ungrouped.
-func (m *Model) deleteBannerByID(id string) int {
+func (m *Model) deleteAreaByID(id string) int {
 	ungrouped := 0
 	for i := range m.store.Projects {
-		if m.store.Projects[i].BannerID == id {
-			m.store.Projects[i].BannerID = ""
+		if m.store.Projects[i].AreaID == id {
+			m.store.Projects[i].AreaID = ""
 			ungrouped++
 		}
 	}
 	for i := range m.store.Quests {
-		if m.store.Quests[i].BannerID == id {
-			m.store.Quests[i].BannerID = ""
+		if m.store.Quests[i].AreaID == id {
+			m.store.Quests[i].AreaID = ""
 			ungrouped++
 		}
 	}
-	out := m.store.Banners[:0]
-	for _, b := range m.store.Banners {
+	out := m.store.Areas[:0]
+	for _, b := range m.store.Areas {
 		if b.ID != id {
 			out = append(out, b)
 		}
 	}
-	m.store.Banners = out
+	m.store.Areas = out
 	m.save()
 	return ungrouped
 }
@@ -1222,9 +1222,9 @@ func (m *Model) deleteBannerByID(id string) int {
 // selection (see beginTextSelection/dragTextSelection).
 func titleOffset(row ui.Row, nestOffset int) int {
 	if row.Kind == ui.RowProject {
-		return 4 + nestOffset
+		return 6 + nestOffset // cursor(2) + priority(3) + ring/caret(1)
 	}
-	return 6 + nestOffset // cursor(2) + priority(2) + glyph(1) + space(1)
+	return 8 + nestOffset // cursor(2) + priority(3) + glyph(1) + space(2)
 }
 
 // handleClick handles a left mouse press — everything a v1 tea.MouseMsg with
@@ -1232,7 +1232,7 @@ func titleOffset(row ui.Row, nestOffset int) int {
 // which only ever checked Button==Left here).
 func (m *Model) handleClick(msg tea.MouseClickMsg) tea.Cmd {
 	if m.inTavern() {
-		return m.handleTavernClick(msg) // the borderless hall + pane has its own routing
+		return m.handleTavernClick(msg) // the borderless directory + pane has its own routing
 	}
 	mouse := msg.Mouse()
 	m.hoverSection = ""
@@ -1457,7 +1457,7 @@ func (m *Model) clickRowAt(rows []ui.Row, idx int, msg tea.Mouse, colX int) tea.
 
 	switch row.Kind {
 	case ui.RowLabel:
-		// Campaigns banner: chevron collapses all, name opens the focused view.
+		// Campaigns area: chevron collapses all, name opens the focused view.
 		if relX <= 1 {
 			return m.handleEnter()
 		}
@@ -1469,7 +1469,7 @@ func (m *Model) clickRowAt(rows []ui.Row, idx int, msg tea.Mouse, colX int) tea.
 			m.beginTextSelection(m.editor, relX-titleOffset(row, nestOffset))
 		}
 	case ui.RowQuest:
-		if relX >= 4+nestOffset && relX <= 5+nestOffset {
+		if relX >= 5+nestOffset && relX <= 6+nestOffset { // the status glyph (after the 3-col priority slot)
 			return m.toggleDone()
 		}
 		m.beginTextSelection(m.editor, relX-titleOffset(row, nestOffset))
@@ -1502,9 +1502,9 @@ func (m *Model) objectiveIndent(row ui.Row) int {
 
 // objectiveTextOffset is the column (from the column's content edge) where a
 // Wilds objective's editable text starts: the checkbox slot (wildsObjCol, plus
-// 2 per nest level) then the checkbox glyph and its trailing space.
+// 2 per nest level) then the checkbox glyph and its two trailing spaces.
 func objectiveTextOffset(indent int) int {
-	return wildsObjCol + 2*indent + 2
+	return wildsObjCol + 2*indent + 3
 }
 
 // beginTextSelection places ti's cursor at the clicked column (clamped to

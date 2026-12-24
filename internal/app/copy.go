@@ -16,7 +16,7 @@ import (
 // Section keys used by copyable sigil headers (focusLink.code for a
 // linkCopySection) and by copySection.
 const (
-	secNPCs     = "npcs"
+	secParty    = "party"
 	secScrolls  = "scrolls"
 	secTrails   = "trails"
 	secRunes    = "runes"
@@ -112,7 +112,7 @@ func (m *Model) copySection(q *model.Quest, section string) string {
 		for _, l := range q.Lookouts {
 			lines = append(lines, l.URL)
 		}
-	case secNPCs:
+	case secParty:
 		for _, id := range q.AgentWorkspaces {
 			lines = append(lines, m.agentLabel(id))
 		}

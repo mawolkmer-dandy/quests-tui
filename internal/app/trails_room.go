@@ -179,10 +179,5 @@ func (m *Model) trailsRows() []ui.Row {
 // <resolved>/<total> comments".
 func (m *Model) trailRowContent(code string) string {
 	glyph, _ := m.prGlyph(code)
-	status := m.prStatusWord(code)
-	if st, ok := m.prStatus[code]; ok && st.Draft {
-		status = "draft · " + status
-	}
-	status += " · " + m.prReviewBadges(code)
-	return glyph + " " + ui.StyleName.Render(code) + "  " + ui.StyleMuted.Render(status)
+	return glyph + " " + ui.StyleName.Render(code) + "  " + ui.StyleMuted.Render(m.prStatusLine(code))
 }

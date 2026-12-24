@@ -71,8 +71,9 @@ func QuestScheduleBadge(q *model.Quest, now time.Time) string {
 	if q.Muster != nil {
 		when, overdue := MusterWhen(*q.Muster, now)
 		style := StyleMuted
-		if q.Status == model.StatusDone {
-			// A finished task isn't overdue — show the date it was set for, muted.
+		if q.Closed() {
+			// A closed task (done or canceled) isn't overdue — show the date it was
+			// set for, muted.
 			when = MusterDate(*q.Muster)
 		} else if overdue {
 			style = lipgloss.NewStyle().Foreground(ColorImportant)
@@ -96,8 +97,8 @@ func QuestScheduleMeta(q *model.Quest, now time.Time) string {
 	}
 	if q.Muster != nil {
 		when, overdue := MusterWhen(*q.Muster, now)
-		if q.Status == model.StatusDone {
-			when = MusterDate(*q.Muster) // finished: its date, not "overdue"
+		if q.Closed() {
+			when = MusterDate(*q.Muster) // closed: its date, not "overdue"
 		} else if overdue {
 			when = lipgloss.NewStyle().Foreground(ColorImportant).Render(when)
 		}

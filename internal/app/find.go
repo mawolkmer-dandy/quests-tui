@@ -45,10 +45,11 @@ var eventStartRE = regexp.MustCompile(`^['"]([^'"]+)['"]\s*:\s*z(?:\.|\s*$)`)
 // `source: z.string(),` — capturing the property key.
 var eventPropRE = regexp.MustCompile(`^(\w+)\s*:\s*z\.`)
 
-// flagKeyRE matches a top-level LaunchDarkly flag declaration in
-// launch-darkly.types.ts — a snake_case key mapped to a Zod type, e.g.
-// `scanneros_impressions_smokescreen_enabled: z.boolean(),`.
-var flagKeyRE = regexp.MustCompile(`^([a-z][a-z0-9_]*)\s*:\s*z\.`)
+// flagKeyRE matches a top-level LaunchDarkly flag declaration in a
+// launchdarkly.types.ts file — a key mapped to a Zod type, e.g. the older
+// snake_case `scanneros_impressions_smokescreen_enabled: z.boolean(),` or the
+// newer camelCase `enableNewThing: z.boolean(),`.
+var flagKeyRE = regexp.MustCompile(`^([a-z][A-Za-z0-9_]*)\s*:\s*z\.`)
 
 // findTracksInTrails fetches each linked PR's body + diff and returns a command
 // that reports what to add. Off the UI thread; applied in Update (see findMsg).
@@ -104,14 +105,15 @@ func findCmd(questID string, prs []model.PRLink) tea.Cmd {
 	}
 }
 
-// autoFindCmd finds tracks for any un-vaulted quest whose linked PR head changed
-// since it was last scanned — SHA-gated, so an unchanged PR costs nothing. Run
-// after each sync pass applies fresh PR statuses.
+// autoFindCmd finds tracks for any un-vaulted, open quest whose linked PR head
+// changed since it was last scanned — SHA-gated, so an unchanged PR costs
+// nothing. Run after each sync pass applies fresh PR statuses. The finds run in
+// sequence, not in parallel, so a launch's first pass doesn't burst GitHub.
 func (m *Model) autoFindCmd() tea.Cmd {
 	var cmds []tea.Cmd
 	for i := range m.store.Quests {
 		q := &m.store.Quests[i]
-		if m.isVaulted(q) || len(q.PRs) == 0 {
+		if m.isVaulted(q) || q.Closed() || len(q.PRs) == 0 {
 			continue
 		}
 		changed := false
@@ -130,10 +132,7 @@ func (m *Model) autoFindCmd() tea.Cmd {
 			cmds = append(cmds, findCmd(q.ID, q.PRs))
 		}
 	}
-	if len(cmds) == 0 {
-		return nil
-	}
-	return tea.Batch(cmds...)
+	return tea.Sequence(cmds...)
 }
 
 // detailOpenFor reports whether the quest-detail page for questID is the open
@@ -355,30 +354,43 @@ func graphiteStackCodes(body []byte) []string {
 // — captureSync only expands the stack as it stood when a rung was pasted. Both
 // GitHub-native and Graphite stacks expose every member from any one member, so
 // one still-open member lists the whole current stack; we query a single
-// representative per quest (see stackExpandSeed). Vaulted quests and
+// representative per quest (see stackExpandSeed). Vaulted and closed quests and
 // fully-settled stacks (every linked PR merged/closed) are skipped — a finished
-// stack can't grow, so it costs no `gh` calls. The stackMsg handler dedupes, so
-// an unchanged stack adds nothing and stays silent on a background pass.
+// stack can't grow, so it costs no `gh` calls. Each quest is re-checked at most
+// once per stackRecheckInterval, none during a rate-limit backoff, and the
+// checks run in sequence. The stackMsg handler dedupes, so an unchanged stack
+// adds nothing and stays silent on a background pass.
 func (m *Model) autoStackExpandCmd() tea.Cmd {
-	if !m.integrationsEnabled {
+	return m.autoStackExpandAt(time.Now())
+}
+
+// stackRecheckInterval spaces out a quest's background stack re-checks.
+const stackRecheckInterval = 10 * time.Minute
+
+func (m *Model) autoStackExpandAt(now time.Time) tea.Cmd {
+	if !m.integrationsEnabled || now.Before(m.prBackoffUntil) {
 		return nil
+	}
+	if m.lastStackCheck == nil {
+		m.lastStackCheck = map[string]time.Time{}
 	}
 	var cmds []tea.Cmd
 	for i := range m.store.Quests {
 		q := &m.store.Quests[i]
-		if m.isVaulted(q) || len(q.PRs) == 0 {
+		if m.isVaulted(q) || q.Closed() || len(q.PRs) == 0 {
+			continue
+		}
+		if last, ok := m.lastStackCheck[q.ID]; ok && now.Sub(last) < stackRecheckInterval {
 			continue
 		}
 		seed, ok := m.stackExpandSeed(q)
 		if !ok {
 			continue // every linked PR is settled — the stack is stable
 		}
+		m.lastStackCheck[q.ID] = now
 		cmds = append(cmds, stackExpandCmd(q.ID, seed))
 	}
-	if len(cmds) == 0 {
-		return nil
-	}
-	return tea.Batch(cmds...)
+	return tea.Sequence(cmds...)
 }
 
 // stackExpandSeed picks the PR a quest's current stack should be read from: the
@@ -477,7 +489,7 @@ func parseEventsFromDiff(diff string) []model.Track {
 }
 
 // parseFlagsFromDiff scans a `gh pr diff` for LaunchDarkly flag keys DECLARED
-// in a launch-darkly.types.ts file — the top-level keys of the flags Zod object
+// in a launchdarkly.types.ts file — the top-level keys of the flags Zod object
 // (nested keys, e.g. a config object's fields, are skipped via brace depth). A
 // non-added line resets depth, since a flag declaration is a contiguous added
 // block. Returns the flag keys, order-preserving.
@@ -487,7 +499,9 @@ func parseFlagsFromDiff(diff string) []string {
 	depth := 0
 	for _, line := range strings.Split(diff, "\n") {
 		if strings.HasPrefix(line, "+++ ") {
-			inFile = strings.Contains(line, "launch-darkly.types")
+			// Matches both the main `launchdarkly.types.ts` and the desktop
+			// `launch-darkly.types.ts` (hyphenated) file.
+			inFile = strings.Contains(line, "darkly.types")
 			depth = 0
 			continue
 		}

@@ -217,7 +217,7 @@ func sectionMotif(section string) string {
 	case "someday":
 		return "\U000f0726" // nf-md-treasure_chest
 	case "campaigns":
-		return "\U000f02dc" // nf-md-home (The Hall)
+		return "\U000f02dc" // nf-md-home (The Directory)
 	}
 	return ""
 }

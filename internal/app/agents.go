@@ -27,12 +27,19 @@ type HerdrAgent struct {
 	Workspace   string // herdr workspace label, e.g. "main" / "impressions-smokescreen"
 	Tab         string // herdr tab label, e.g. "better checkout" (often "1" for single-tab workspaces)
 	Status      string // "idle" | "working" | "blocked" | "done" | "unknown"
+	Source      string // "" = herdr TUI; agentSourceHC = Herdr app (herdr-core, see agents_hc.go)
+	Address     string // hc only: terminal address, e.g. "t8"
+	Quest       string // hc only: the terminal's quest=<id> label
+	Cwd         string // the folder the agent runs in (its worktree); pairs one agent seen by both sources
 }
 
 // pinKey is the identity persisted when a quest pins this agent: the Claude
 // session UUID when known (stable across terminal rotation), else the terminal
 // id. matchAgent resolves either back to the live agent.
 func (a HerdrAgent) pinKey() string {
+	if a.Source == agentSourceHC {
+		return hcPinPrefix + a.Address
+	}
 	if a.Session != "" {
 		return a.Session
 	}
@@ -51,13 +58,18 @@ func (a HerdrAgent) Name() string {
 }
 
 // agentsMsg delivers a refreshed agent list into Update.
-type agentsMsg struct{ agents []HerdrAgent }
+// keepTUI/keepHC mark a source that wasn't fetched, so its previous entries
+// carry over (see mergeAgents).
+type agentsMsg struct {
+	agents          []HerdrAgent
+	keepTUI, keepHC bool
+}
 
 // herdrLabels runs a `herdr <thing> list` command and returns an id→label map,
 // keyed on the given id field ("workspace_id" or "tab_id"). Best-effort: an
 // error yields an empty map, so the agent still shows with whatever it has.
 func herdrLabels(thing, listKey, idKey string) map[string]string {
-	out, err := runCmd("herdr", thing, "list")
+	out, err := runCmdTimeout(agentExecTimeout, "herdr", thing, "list")
 	if err != nil {
 		return map[string]string{}
 	}
@@ -90,19 +102,21 @@ func herdrLabels(thing, listKey, idKey string) map[string]string {
 // installed or its server isn't running. Bare-shell panes (no agent) are
 // skipped — only actual agents are pinnable.
 func fetchHerdrAgents() (agents []HerdrAgent, ok bool) {
-	out, err := runCmd("herdr", "agent", "list")
+	out, err := runCmdTimeout(agentExecTimeout, "herdr", "agent", "list")
 	if err != nil {
 		return nil, false
 	}
 	var resp struct {
 		Result struct {
 			Agents []struct {
-				Agent        string `json:"agent"`
-				AgentStatus  string `json:"agent_status"`
-				TerminalID   string `json:"terminal_id"`
-				TabID        string `json:"tab_id"`
-				WorkspaceID  string `json:"workspace_id"`
-				AgentSession struct {
+				Agent         string `json:"agent"`
+				AgentStatus   string `json:"agent_status"`
+				TerminalID    string `json:"terminal_id"`
+				TabID         string `json:"tab_id"`
+				WorkspaceID   string `json:"workspace_id"`
+				Cwd           string `json:"cwd"`
+				ForegroundCwd string `json:"foreground_cwd"`
+				AgentSession  struct {
 					Value string `json:"value"`
 				} `json:"agent_session"`
 			} `json:"agents"`
@@ -124,6 +138,7 @@ func fetchHerdrAgents() (agents []HerdrAgent, ok bool) {
 			Workspace:   workspaces[a.WorkspaceID],
 			Tab:         tabs[a.TabID],
 			Status:      a.AgentStatus,
+			Cwd:         firstNonEmpty(a.ForegroundCwd, a.Cwd),
 		})
 	}
 	return agents, true
@@ -156,19 +171,14 @@ func (m *Model) healAgentPins() bool {
 			}
 		}
 	}
+	if m.syncHCQuestLabels() {
+		changed = true
+	}
 	return changed
 }
 
-// refreshAgentsCmd fetches the agent list off the UI goroutine.
-func refreshAgentsCmd() tea.Cmd {
-	return func() tea.Msg {
-		agents, ok := fetchHerdrAgents()
-		if !ok {
-			return nil
-		}
-		return agentsMsg{agents: agents}
-	}
-}
+// refreshAgentsCmd fetches every source's agents off the UI goroutine.
+func refreshAgentsCmd() tea.Cmd { return fetchAgentsCmd(true) }
 
 // hasAgentLinks reports whether any quest pins a herdr workspace.
 func (m *Model) hasAgentLinks() bool {
@@ -189,6 +199,9 @@ func (m *Model) hasAgentLinks() bool {
 func (m *Model) matchAgent(pin string) (HerdrAgent, bool) {
 	if pin == "" {
 		return HerdrAgent{}, false
+	}
+	if isHCPin(pin) {
+		return m.matchHCAgent(pin)
 	}
 	for _, a := range m.agents {
 		if pin == a.Session || pin == a.ID {
@@ -347,7 +360,7 @@ func agentPollTick(gen int) tea.Cmd {
 // maybeStartAgentPoll starts the workspace poll if a workspace is pinned and it
 // isn't already running.
 func (m *Model) maybeStartAgentPoll() tea.Cmd {
-	if m.agentPollOn || !m.integrationsEnabled || !m.hasAgentLinks() {
+	if m.agentPollOn || !m.integrationsEnabled || !m.wantsAgentPoll() {
 		return nil
 	}
 	m.agentPollOn = true
@@ -360,11 +373,11 @@ func (m *Model) onAgentPollTick(gen int) tea.Cmd {
 	if gen != m.agentPollGen {
 		return nil
 	}
-	if !m.hasAgentLinks() {
+	if !m.wantsAgentPoll() {
 		m.agentPollOn = false
 		return nil
 	}
-	return tea.Batch(refreshAgentsCmd(), agentPollTick(gen))
+	return tea.Batch(m.pollAgentsCmd(), agentPollTick(gen))
 }
 
 // openAgent focuses a pinned herdr agent (jumps to its pane), fire-and-forget.
@@ -372,9 +385,18 @@ func (m *Model) onAgentPollTick(gen int) tea.Cmd {
 // target must be a live terminal/name/pane, and the pinned key may be a session
 // or (legacy) workspace id that isn't a valid target on its own.
 func (m *Model) openAgent(pin string) tea.Cmd {
+	if cmd := m.openHCAgent(pin); cmd != nil {
+		return cmd
+	}
 	target := pin
-	if a, ok := m.matchAgent(pin); ok && a.ID != "" {
-		target = a.ID
+	if a, ok := m.matchAgent(pin); ok {
+		// The same worktree open in the Herdr app wins over the herdr TUI.
+		if twin, ok := appTwin(m.agents, a); ok {
+			return m.openHCAgent(twin.pinKey())
+		}
+		if a.ID != "" {
+			target = a.ID
+		}
 	}
 	return func() tea.Msg {
 		_ = exec.Command("herdr", "agent", "focus", target).Start()
@@ -395,13 +417,13 @@ func (m *Model) openAgentPicker() tea.Cmd {
 		return nil
 	}
 	// Fetch fresh so the picker reflects herdr right now.
-	if agents, ok := fetchHerdrAgents(); ok {
-		m.agents = agents
+	if msg, ok := fetchAgents(true); ok {
+		m.agents = m.mergeAgents(msg)
 	}
 	m.commitBodyLine()
 	m.clearFocusLink()
 	m.pushModal(&Modal{Kind: ModalAgentPicker, TargetQuestID: q.ID, PickerItems: m.agentPickerItems()})
-	return m.playSound(sndOpenNPC)
+	return m.playSound(sndOpenParty)
 }
 
 // agentPickerItems lists herdr agents for the picker. Label is the plain
@@ -410,7 +432,7 @@ func (m *Model) openAgentPicker() tea.Cmd {
 // the quest (session UUID when known) so the pin survives terminal rotation.
 func (m *Model) agentPickerItems() []pickerItem {
 	var items []pickerItem
-	for _, a := range m.agents {
+	for _, a := range preferApp(m.agents) {
 		label := a.Name()
 		if label == "" {
 			label = a.pinKey()

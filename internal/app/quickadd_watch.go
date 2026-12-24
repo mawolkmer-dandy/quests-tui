@@ -8,6 +8,7 @@ import (
 	"github.com/fsnotify/fsnotify"
 
 	"github.com/mawolkmer-dandy/quests-tui/internal/quickadd"
+	"github.com/mawolkmer-dandy/quests-tui/internal/remote"
 )
 
 // quickAddMsg is delivered when a new capture lands in the spool directory
@@ -30,6 +31,11 @@ func (m *Model) watchQuickAdd() tea.Cmd {
 	if err := w.Add(dir); err != nil {
 		w.Close()
 		return nil
+	}
+	// The remote spool (other programs' commands) wakes the same handler; if it
+	// can't be watched, its commands still apply at the next launch.
+	if rdir := remote.Dir(filepath.Dir(m.path)); os.MkdirAll(rdir, 0o755) == nil {
+		_ = w.Add(rdir)
 	}
 	m.watcher = w
 	return waitForQuickAdd(w)

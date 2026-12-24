@@ -27,7 +27,7 @@ const overlayFPS = 60
 // from the exact icon. They differ because each row kind lays its icon out
 // differently (see RenderRow / renderBodyLineWrapped).
 const (
-	questGlyphCol = 4 // RowQuest: cursorMark(2) + priorityIndicator(2)
+	questGlyphCol = 5 // RowQuest: cursorMark(2) + priorityIndicator(3)
 	wildsObjCol   = 8 // RowWildsObjective: cursorMark(2) + indent(6); +2 per nest
 	bodyObjCol    = 2 // detail body objective: cursorMark(2); +2 per nest level
 )

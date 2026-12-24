@@ -25,7 +25,7 @@ func TestSavePreservesUserData(t *testing.T) {
 			ID:              "q1",
 			Title:           "Has everything",
 			Type:            model.QuestTypeMain,
-			Status:          model.StatusOpen,
+			Status:          model.StatusCanceled,
 			ProjectID:       "p1",
 			Priority:        model.PriorityHigh,
 			JiraCodes:       []string{"EPDCHAIR-5711", "ES-8858"},
@@ -64,6 +64,9 @@ func TestSavePreservesUserData(t *testing.T) {
 	}
 	if q.Priority != model.PriorityHigh {
 		t.Errorf("Priority lost: %q", q.Priority)
+	}
+	if q.Status != model.StatusCanceled {
+		t.Errorf("Status lost/changed: %q", q.Status)
 	}
 	if len(q.Body) != 1 || q.Body[0].Text != "note" {
 		t.Errorf("Body lost/changed: %+v", q.Body)
